@@ -1,0 +1,20 @@
+{
+  "name": "miro-admin-api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Owner-only administration API for MIRO, built for Cloudflare Workers and D1.",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "npm run check && npm test",
+    "deploy": "wrangler deploy",
+    "preview": "wrangler preview",
+    "db:migrate:local": "wrangler d1 migrations apply miro-admin --local",
+    "db:migrate:remote": "wrangler d1 migrations apply miro-admin --remote"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "vitest": "4.0.15",
+    "wrangler": "4.135.0"
+  }
+}
