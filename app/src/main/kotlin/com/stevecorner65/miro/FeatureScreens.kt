@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -18,6 +20,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,7 +36,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.stevecorner65.miro.core.designsystem.MiroProgressBar
 import com.stevecorner65.miro.core.designsystem.SectionHeader
 import com.stevecorner65.miro.core.model.AppLanguage
@@ -65,16 +72,8 @@ fun LibraryScreen(
         item { SectionHeader(strings.libraryTitle) }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !favoritesOnly,
-                    onClick = { favoritesOnly = false },
-                    label = { Text(strings.allItems) },
-                )
-                FilterChip(
-                    selected = favoritesOnly,
-                    onClick = { favoritesOnly = true },
-                    label = { Text(strings.favoritesOnly) },
-                )
+                FilterChip(selected = !favoritesOnly, onClick = { favoritesOnly = false }, label = { Text(strings.allItems) })
+                FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = true }, label = { Text(strings.favoritesOnly) })
             }
         }
         items(filtered, key = { it.id }) { item ->
@@ -90,13 +89,29 @@ fun LibraryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                text = "${strings.mediaTypeLabel(item.type)} · ${item.sources.size} sources · ${item.completedUnits}/${item.totalUnits}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (item.coverUrl.isNotBlank()) {
+                                AsyncImage(
+                                    model = item.coverUrl,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 48.dp, height = 68.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                )
+                            }
+                            Column {
+                                Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "${strings.mediaTypeLabel(item.type)} · ${if (item.isRealSource) "MangaDex" else "Local"} · ${item.completedUnits}/${item.totalUnits}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                         IconButton(onClick = { onToggleFavorite(item.id) }) {
                             Icon(
@@ -116,7 +131,9 @@ fun LibraryScreen(
 @Composable
 fun SearchScreen(
     items: List<MediaItem>,
+    isSearchingLive: Boolean,
     strings: MiroStrings,
+    onSearchMangaDex: (String) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -140,7 +157,12 @@ fun SearchScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item { SectionHeader(strings.navSearch) }
+        item {
+            SectionHeader(
+                title = strings.navSearch,
+                subtitle = if (strings.isArabic) "بحث محلي + بحث مباشر من MangaDex API v5" else "Local catalog + Live MangaDex API v5 search",
+            )
+        }
         item {
             OutlinedTextField(
                 value = query,
@@ -152,20 +174,25 @@ fun SearchScreen(
             )
         }
         item {
+            Button(
+                onClick = { onSearchMangaDex(query) },
+                enabled = !isSearchingLive,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (isSearchingLive) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(if (strings.isArabic) "بحث مباشر في MangaDex" else "Search Live on MangaDex")
+                }
+            }
+        }
+        item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
-                    FilterChip(
-                        selected = selectedType == null,
-                        onClick = { selectedType = null },
-                        label = { Text(strings.allItems) },
-                    )
+                    FilterChip(selected = selectedType == null, onClick = { selectedType = null }, label = { Text(strings.allItems) })
                 }
                 items(MediaType.entries) { type ->
-                    FilterChip(
-                        selected = selectedType == type,
-                        onClick = { selectedType = type },
-                        label = { Text(strings.mediaTypeLabel(type)) },
-                    )
+                    FilterChip(selected = selectedType == type, onClick = { selectedType = type }, label = { Text(strings.mediaTypeLabel(type)) })
                 }
             }
         }
@@ -179,13 +206,29 @@ fun SearchScreen(
                         .clickable { onOpenMedia(item) },
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "${item.titleEn} · ${item.titleOriginal} · ${strings.mediaTypeLabel(item.type)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (item.coverUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = item.coverUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(width = 52.dp, height = 74.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${item.titleEn} · ${strings.mediaTypeLabel(item.type)} · ${if (item.isRealSource) "LIVE" else "LOCAL"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (item.isRealSource) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -197,8 +240,10 @@ fun SearchScreen(
 fun ExtensionsScreen(
     repos: List<ExtensionRepo>,
     extensions: List<ExtensionInfo>,
+    isRefreshing: Boolean,
     strings: MiroStrings,
     onToggleRepo: (String) -> Unit,
+    onRefreshRepo: (ExtensionRepo) -> Unit,
     onAddRepo: (String, String, ExtensionType) -> Unit,
 ) {
     var repoName by remember { mutableStateOf("") }
@@ -213,9 +258,9 @@ fun ExtensionsScreen(
             SectionHeader(
                 title = strings.extensionsTitle,
                 subtitle = if (strings.isArabic) {
-                    "يتطلب التثبيت الخارجي التحقق من التوقيع وعزل التنفيذ وموافقة المستخدم"
+                    "جلب فهارس HTTPS الحقيقية بأمان بدون تنفيذ ملفات APK غير موثوقة"
                 } else {
-                    "External install requires signature validation, process isolation & user consent"
+                    "Safely fetch HTTPS index.min.json manifests without executing untrusted APKs"
                 },
             )
         }
@@ -232,7 +277,7 @@ fun ExtensionsScreen(
                     OutlinedTextField(
                         value = repoUrl,
                         onValueChange = { repoUrl = it },
-                        label = { Text("HTTPS URL") },
+                        label = { Text("HTTPS index.min.json URL") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
@@ -249,18 +294,22 @@ fun ExtensionsScreen(
         }
         items(repos, key = { it.id }) { repo ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(repo.name, style = MaterialTheme.typography.titleMedium)
-                        Text("${repo.type.name} · ${repo.url}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(repo.name, style = MaterialTheme.typography.titleMedium)
+                            Text("${repo.type.name} · ${repo.url}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = repo.enabled, onCheckedChange = { onToggleRepo(repo.id) })
                     }
-                    Switch(checked = repo.enabled, onCheckedChange = { onToggleRepo(repo.id) })
+                    OutlinedButton(
+                        onClick = { onRefreshRepo(repo) },
+                        enabled = !isRefreshing,
+                    ) { Text(if (strings.isArabic) "تحديث الفهرس" else "Refresh Index") }
                 }
             }
         }
@@ -285,9 +334,21 @@ fun SettingsScreen(
     onSwitchProfile: (UiProfile) -> Unit,
     onSwitchLanguage: (AppLanguage) -> Unit,
     onSetTranslationMode: (TranslationMode) -> Unit,
-    onCreateBackup: () -> Unit,
+    onUpdateCloudEndpoint: (String) -> Unit,
+    onUpdateCloudModel: (String) -> Unit,
+    onSaveApiKey: (String) -> Unit,
+    onExportBackupSaf: () -> Unit,
+    onImportBackupSaf: () -> Unit,
     onVerifyBackup: () -> Unit,
 ) {
+    var endpointInput by remember(state.preferences.translationConfig.cloudEndpoint) {
+        mutableStateOf(state.preferences.translationConfig.cloudEndpoint)
+    }
+    var modelInput by remember(state.preferences.translationConfig.cloudModel) {
+        mutableStateOf(state.preferences.translationConfig.cloudModel)
+    }
+    var apiKeyInput by remember { mutableStateOf("") }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -350,6 +411,36 @@ fun SettingsScreen(
                             label = { Text(if (strings.isArabic) "سحابي (LLM)" else "Cloud (LLM)") },
                         )
                     }
+                    OutlinedTextField(
+                        value = endpointInput,
+                        onValueChange = { endpointInput = it; onUpdateCloudEndpoint(it) },
+                        label = { Text("HTTPS Endpoint (/v1/chat/completions)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = modelInput,
+                        onValueChange = { modelInput = it; onUpdateCloudModel(it) },
+                        label = { Text("Model (e.g. gpt-4o-mini)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = {
+                            Text(
+                                if (state.hasCloudApiKey) "API Key (saved in Android Keystore)"
+                                else "API Key (encrypted via Android Keystore)",
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = { onSaveApiKey(apiKeyInput); apiKeyInput = "" }) {
+                        Text(if (strings.isArabic) "حفظ المفتاح بأمان" else "Save Key Securely")
+                    }
                 }
             }
         }
@@ -358,23 +449,15 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onCreateBackup, modifier = Modifier.weight(1f)) {
+                        Button(onClick = onExportBackupSaf, modifier = Modifier.weight(1f)) {
                             Text(strings.exportBackup)
                         }
-                        OutlinedButton(onClick = onVerifyBackup, modifier = Modifier.weight(1f)) {
-                            Text(strings.verifyBackup)
+                        OutlinedButton(onClick = onImportBackupSaf, modifier = Modifier.weight(1f)) {
+                            Text(if (strings.isArabic) "استعادة ملف" else "Restore File")
                         }
                     }
-                    if (state.lastBackupJson.isNotBlank()) {
-                        Text(
-                            text = if (strings.isArabic) {
-                                "آخر نسخة: ${state.lastBackupJson.length} بايت (SHA-256 موثّق)"
-                            } else {
-                                "Last backup: ${state.lastBackupJson.length} bytes (SHA-256 verified)"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    OutlinedButton(onClick = onVerifyBackup, modifier = Modifier.fillMaxWidth()) {
+                        Text(strings.verifyBackup)
                     }
                 }
             }

@@ -2,8 +2,10 @@ package com.stevecorner65.miro
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.stevecorner65.miro.core.designsystem.MiroTheme
 import com.stevecorner65.miro.core.model.MediaItem
@@ -46,6 +49,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
+    val context = LocalContext.current
     val state by viewModel.state.collectAsState()
     val strings = remember(state.preferences.language) {
         MiroStrings.forLanguage(state.preferences.language)
@@ -54,6 +58,35 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var openMediaId by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Real Android Storage Access Framework (SAF) Backup Export & Restore
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            val payload = viewModel.buildBackupJson()
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(payload.toByteArray(Charsets.UTF_8))
+                }
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                }.orEmpty()
+            }.getOrDefault("")
+            if (text.isNotBlank()) {
+                viewModel.restoreFromBackupJson(text)
+            }
+        }
+    }
 
     LaunchedEffect(state.statusBanner) {
         val msg = state.statusBanner
@@ -110,8 +143,8 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
                 if (openItem != null) {
-                    if (openItem.type == MediaType.ANIME) {
-                        UnifiedPlayerScreen(
+                    when (openItem.type) {
+                        MediaType.ANIME -> UnifiedPlayerScreen(
                             item = openItem,
                             strings = strings,
                             onBack = { openMediaId = null },
@@ -119,12 +152,26 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                                 viewModel.updatePlayerProgress(openItem.id, ep, pos)
                             },
                         )
-                    } else {
-                        UnifiedReaderScreen(
+                        MediaType.LIGHT_NOVEL -> LightNovelReaderScreen(
                             item = openItem,
+                            strings = strings,
+                            onBack = { openMediaId = null },
+                            onSaveProgress = { ch, offset ->
+                                viewModel.updateReaderProgress(openItem.id, ch, offset)
+                            },
+                        )
+                        else -> UnifiedReaderScreen(
+                            item = openItem,
+                            chapters = state.activeChapters,
+                            pageUrls = state.activePageUrls,
+                            isLoading = state.isLoadingReader,
+                            lastTranslatedText = state.lastTranslatedText,
+                            isTranslating = state.isTranslating,
                             preferences = state.preferences,
                             strings = strings,
                             onBack = { openMediaId = null },
+                            onLoadChapters = { viewModel.loadMangaChapters(openItem) },
+                            onSelectChapter = viewModel::loadChapterPages,
                             onSetReaderMode = viewModel::setReaderMode,
                             onSetDirection = viewModel::setReadingDirection,
                             onSetSpacing = viewModel::setReaderSpacing,
@@ -134,6 +181,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             onQueueTranslation = { chapterId, page ->
                                 viewModel.enqueueTranslation(openItem.id, chapterId, page)
                             },
+                            onRunCloudTranslation = viewModel::runCloudTranslationSample,
                             onSetTranslationMode = viewModel::setTranslationMode,
                             onGrantCloudConsent = { granted ->
                                 viewModel.updateTranslationConfig { it.copy(cloudConsentGranted = granted) }
@@ -158,14 +206,18 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                         )
                         MainTab.SEARCH -> SearchScreen(
                             items = state.items,
+                            isSearchingLive = state.isSearchingLive,
                             strings = strings,
+                            onSearchMangaDex = viewModel::searchMangaDex,
                             onOpenMedia = { openMediaId = it.id },
                         )
                         MainTab.EXTENSIONS -> ExtensionsScreen(
                             repos = state.repos,
                             extensions = state.extensions,
+                            isRefreshing = state.isRefreshingRepos,
                             strings = strings,
                             onToggleRepo = viewModel::toggleRepo,
+                            onRefreshRepo = viewModel::refreshExtensionRepo,
                             onAddRepo = viewModel::addCustomRepo,
                         )
                         MainTab.SETTINGS -> SettingsScreen(
@@ -174,7 +226,19 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             onSwitchProfile = viewModel::setUiProfile,
                             onSwitchLanguage = viewModel::setLanguage,
                             onSetTranslationMode = viewModel::setTranslationMode,
-                            onCreateBackup = viewModel::createLocalBackup,
+                            onUpdateCloudEndpoint = { endpoint ->
+                                viewModel.updateTranslationConfig { it.copy(cloudEndpoint = endpoint) }
+                            },
+                            onUpdateCloudModel = { model ->
+                                viewModel.updateTranslationConfig { it.copy(cloudModel = model) }
+                            },
+                            onSaveApiKey = viewModel::saveCloudApiKey,
+                            onExportBackupSaf = {
+                                exportBackupLauncher.launch("miro-backup.json")
+                            },
+                            onImportBackupSaf = {
+                                importBackupLauncher.launch(arrayOf("application/json", "text/plain"))
+                            },
                             onVerifyBackup = viewModel::verifyLastBackup,
                         )
                     }

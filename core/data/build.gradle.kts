@@ -9,6 +9,7 @@ kotlin {
 
 dependencies {
     api(project(":core:model"))
+    api(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

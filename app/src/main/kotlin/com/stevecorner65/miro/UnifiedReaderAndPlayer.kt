@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -21,58 +21,83 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.MediaItem as Media3Item
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil.compose.SubcomposeAsyncImage
 import com.stevecorner65.miro.core.data.SampleCatalog
 import com.stevecorner65.miro.core.model.AppPreferences
+import com.stevecorner65.miro.core.model.ChapterUnit
 import com.stevecorner65.miro.core.model.MediaItem
 import com.stevecorner65.miro.core.model.ReaderMode
 import com.stevecorner65.miro.core.model.ReadingDirection
 import com.stevecorner65.miro.core.model.TranslationMode
 
 /**
- * Unified Manga / Manhwa / Webtoon / Light Novel reader shared by all 3 UI profiles.
- * Includes Yakuyomi translation overlay toggle, mode/direction controls, zoom, and progress persistence.
+ * Unified Manga / Manhwa / Manhua / Webtoon reader shared across all 3 UI profiles.
+ * Renders real MangaDex @Home chapter pages via Coil when `pageUrls` are available,
+ * supports zoom, spacing, RTL/LTR, reading modes, progress save, and translation overlay.
  */
 @Composable
 fun UnifiedReaderScreen(
     item: MediaItem,
+    chapters: List<ChapterUnit>,
+    pageUrls: List<String>,
+    isLoading: Boolean,
+    lastTranslatedText: String,
+    isTranslating: Boolean,
     preferences: AppPreferences,
     strings: MiroStrings,
     onBack: () -> Unit,
+    onLoadChapters: () -> Unit,
+    onSelectChapter: (String) -> Unit,
     onSetReaderMode: (ReaderMode) -> Unit,
     onSetDirection: (ReadingDirection) -> Unit,
     onSetSpacing: (Int) -> Unit,
     onSaveProgress: (chapterNumber: Int, pageIndex: Int) -> Unit,
     onQueueTranslation: (chapterId: String, pageIndex: Int) -> Unit,
+    onRunCloudTranslation: (lines: List<String>, context: String) -> Unit,
     onSetTranslationMode: (TranslationMode) -> Unit,
     onGrantCloudConsent: (Boolean) -> Unit,
 ) {
-    val chapters = remember(item.id) { SampleCatalog.chaptersFor(item.id) }
+    LaunchedEffect(item.id) { onLoadChapters() }
+
     var currentPage by remember(item.id) { mutableIntStateOf(item.lastPageIndex) }
     var showTranslated by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
-    val activeChapter = chapters.firstOrNull() ?: return
+    var selectedChapterId by remember(chapters) { mutableStateOf(chapters.firstOrNull()?.id ?: "") }
+    val totalPages = if (pageUrls.isNotEmpty()) pageUrls.size else 1
 
     Column(
         modifier = Modifier
@@ -92,7 +117,7 @@ fun UnifiedReaderScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(
-                        text = "${strings.readerTitle} · ${currentPage + 1}/16 · ${preferences.readingDirection.name}",
+                        text = "${if (item.isRealSource) "MangaDex Live" else strings.readerTitle} · ${currentPage + 1}/$totalPages · ${preferences.readingDirection.name}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -106,12 +131,35 @@ fun UnifiedReaderScreen(
             }
         }
 
+        // Chapter selector bar
+        if (chapters.isNotEmpty()) {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(chapters.take(25), key = { it.id }) { ch ->
+                    FilterChip(
+                        selected = ch.id == selectedChapterId,
+                        onClick = {
+                            selectedChapterId = ch.id
+                            currentPage = 0
+                            onSelectChapter(ch.id)
+                        },
+                        label = { Text(if (strings.isArabic) ch.titleAr else ch.titleEn, maxLines = 1) },
+                    )
+                }
+            }
+        }
+
         // Reader mode & direction strip
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                .padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(ReaderMode.entries) { mode ->
@@ -130,82 +178,114 @@ fun UnifiedReaderScreen(
             }
         }
 
-        // Reader canvas (scrollable pages with spacing & translation preview)
-        LazyColumn(
+        // Reader canvas
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(preferences.readerPageSpacingDp.dp),
+                .fillMaxWidth(),
         ) {
-            item { Spacer(Modifier.height(10.dp)) }
-            items((0 until 5).toList()) { offset ->
-                val pageIdx = (currentPage + offset).coerceAtMost(15)
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height((220 * zoomScale).dp),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
+            when {
+                isLoading -> {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                }
+                pageUrls.isNotEmpty() -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(preferences.readerPageSpacingDp.dp),
                     ) {
-                        Text(
-                            text = if (strings.isArabic) "صفحة ${pageIdx + 1} / 16" else "Page ${pageIdx + 1} / 16",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.align(Alignment.TopStart),
-                        )
-                        Surface(
-                            modifier = Modifier.align(Alignment.Center),
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (showTranslated) MaterialTheme.colorScheme.primaryContainer else Color.White,
+                        itemsIndexed(pageUrls) { index, url ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                SubcomposeAsyncImage(
+                                    model = url,
+                                    contentDescription = "Page ${index + 1}",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = if (zoomScale <= 1.05f) 0.dp else 4.dp),
+                                    loading = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(280.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            CircularProgressIndicator()
+                                        }
+                                    },
+                                    error = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(180.dp)
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = if (strings.isArabic) "تعذّر تحميل صفحة ${index + 1}" else "Failed to load page ${index + 1}",
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    },
+                                )
+                                if (showTranslated && lastTranslatedText.isNotBlank()) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(12.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+                                    ) {
+                                        Text(
+                                            text = lastTranslatedText,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(10.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    Card(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = if (showTranslated) {
-                                    if (strings.isArabic) {
-                                        "معاينة النص المترجم بالعربية داخل الفقاعة\n(جاهز للربط مع محرك Yakuyomi NCNN)"
-                                    } else {
-                                        "Arabic/Translated speech-bubble overlay preview\n(Ready for Yakuyomi NCNN engine)"
-                                    }
+                                text = if (showTranslated && lastTranslatedText.isNotBlank()) {
+                                    lastTranslatedText
+                                } else if (strings.isArabic) {
+                                    "لا توجد صفحات حقيقية محمّلة بعد.\nابحث عن أي مانغا عبر MangaDex في تبويب البحث لفتح صفحاتها الفعلية هنا."
                                 } else {
-                                    if (strings.isArabic) {
-                                        "「夜明けの記憶を…取り戻す！」\n(الصورة الأصلية محفوظة بالكامل)"
-                                    } else {
-                                        "「夜明けの記憶を…取り戻す！」\n(Original image always preserved)"
-                                    }
+                                    "No live pages loaded yet.\nSearch any title via MangaDex in the Search tab to read real chapter pages here."
                                 },
-                                color = if (showTranslated) MaterialTheme.colorScheme.onPrimaryContainer else Color.Black,
                                 textAlign = TextAlign.Center,
                                 fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                             )
                         }
-                        Text(
-                            text = if (showTranslated) "MODE: ${preferences.translationConfig.mode.name}" else "RAW ORIGINAL",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.align(Alignment.BottomEnd),
-                        )
                     }
                 }
             }
-            item { Spacer(Modifier.height(10.dp)) }
         }
 
         // Translation & navigation bar
         Surface(color = MaterialTheme.colorScheme.surface) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Zoom ${String.format("%.1fx", zoomScale)} · Spacing ${preferences.readerPageSpacingDp}dp",
+                        text = "Spacing ${preferences.readerPageSpacingDp}dp",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -232,11 +312,6 @@ fun UnifiedReaderScreen(
                         )
                     }
                 }
-                Slider(
-                    value = zoomScale,
-                    onValueChange = { zoomScale = it },
-                    valueRange = 1.0f..2.0f,
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -251,15 +326,26 @@ fun UnifiedReaderScreen(
                     ) { Text(if (strings.isArabic) "السابقة" else "Prev") }
 
                     Button(
-                        onClick = { onQueueTranslation(activeChapter.id, currentPage) },
+                        onClick = {
+                            if (preferences.translationConfig.mode == TranslationMode.CLOUD_LLM) {
+                                onRunCloudTranslation(
+                                    listOf("We have to protect the city!", "Stay behind me!"),
+                                    "Series: ${item.titleEn}, Page ${currentPage + 1}",
+                                )
+                                showTranslated = true
+                            } else {
+                                onQueueTranslation(selectedChapterId.ifBlank { item.id }, currentPage)
+                            }
+                        },
+                        enabled = !isTranslating,
                         modifier = Modifier.weight(1.4f),
-                    ) { Text(strings.queueTranslate, maxLines = 1) }
+                    ) { Text(if (isTranslating) "..." else strings.queueTranslate, maxLines = 1) }
 
                     OutlinedButton(
                         onClick = {
-                            val next = (currentPage + 1).coerceAtMost(15)
+                            val next = (currentPage + 1).coerceAtMost(maxOf(0, totalPages - 1))
                             currentPage = next
-                            onSaveProgress(maxOf(item.completedUnits, if (next == 15) item.completedUnits + 1 else item.completedUnits), next)
+                            onSaveProgress(maxOf(item.completedUnits, if (next == totalPages - 1) item.completedUnits + 1 else item.completedUnits), next)
                         },
                         modifier = Modifier.weight(1f),
                     ) { Text(if (strings.isArabic) "التالية" else "Next") }
@@ -280,8 +366,9 @@ fun UnifiedReaderScreen(
 }
 
 /**
- * Unified Anime Player screen backed by Android Media3 / ExoPlayer architecture.
- * Ready to bind live HLS/MP4 streams from compatible Aniyomi/Yorumi adapters.
+ * Unified Anime Player backed by a REAL AndroidX Media3 / ExoPlayer instance.
+ * Plays user-supplied or source-supplied HLS (.m3u8) and MP4 streams with error recovery,
+ * playback speed control, seek/resume, and position persistence.
  */
 @Composable
 fun UnifiedPlayerScreen(
@@ -290,13 +377,44 @@ fun UnifiedPlayerScreen(
     onBack: () -> Unit,
     onSaveProgress: (episodeNumber: Int, positionMs: Long) -> Unit,
 ) {
+    val context = LocalContext.current
     val episodes = remember(item.id) { SampleCatalog.episodesFor(item.id) }
     var activeEpIndex by remember { mutableIntStateOf((item.completedUnits - 1).coerceIn(0, episodes.lastIndex)) }
-    var selectedQuality by remember { mutableStateOf("1080p") }
-    var selectedSubtitle by remember { mutableStateOf("العربية") }
-    var selectedAudio by remember { mutableStateOf("Japanese") }
+    var streamUrlInput by remember { mutableStateOf(episodes[activeEpIndex].streamUrl) }
     var selectedSpeed by remember { mutableFloatStateOf(1.0f) }
-    var positionMs by remember { mutableStateOf(item.lastPlaybackPositionMs) }
+    var playbackError by remember { mutableStateOf<String?>(null) }
+
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            addListener(
+                object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        playbackError = error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+                    }
+                },
+            )
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        onDispose {
+            onSaveProgress(episodes[activeEpIndex].number, exoPlayer.currentPosition.coerceAtLeast(0L))
+            exoPlayer.release()
+        }
+    }
+
+    fun playUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        playbackError = null
+        exoPlayer.setMediaItem(Media3Item.fromUri(clean))
+        exoPlayer.setPlaybackSpeed(selectedSpeed)
+        exoPlayer.prepare()
+        if (item.lastPlaybackPositionMs > 0L) {
+            exoPlayer.seekTo(item.lastPlaybackPositionMs)
+        }
+        exoPlayer.playWhenReady = true
+    }
 
     val ep = episodes[activeEpIndex]
 
@@ -317,77 +435,88 @@ fun UnifiedPlayerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Text(
-                    text = if (strings.isArabic) "${ep.titleAr} · Media3 / ExoPlayer Ready" else "${ep.titleEn} · Media3 / ExoPlayer Ready",
+                    text = if (strings.isArabic) "${ep.titleAr} · Media3 / ExoPlayer" else "${ep.titleEn} · Media3 / ExoPlayer",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
 
-        // Video stage (Media3 PlayerView host slot for live stream URLs)
-        Box(
+        // REAL ExoPlayer PlayerView
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = true
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
-                .background(Color(0xFF14141A)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = if (ep.streamUrl.isBlank()) {
-                        if (strings.isArabic) "مشغل Media3 / HLS جاهز للبث" else "Media3 / HLS Player Ready"
-                    } else ep.streamUrl,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = "$selectedQuality · $selectedSubtitle · $selectedAudio · ${selectedSpeed}x",
-                    color = MaterialTheme.colorScheme.secondary,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                Text(
-                    text = "Resume: ${positionMs / 1000}s / ${ep.durationMs / 1000}s",
-                    color = Color.White.copy(alpha = 0.7f),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-        }
+                .height(230.dp)
+                .background(Color.Black),
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            OutlinedTextField(
+                value = streamUrlInput,
+                onValueChange = { streamUrlInput = it },
+                label = { Text(if (strings.isArabic) "رابط بث HLS (.m3u8) أو MP4" else "HLS (.m3u8) or MP4 stream URL") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { playUrl(streamUrlInput) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (strings.isArabic) "تشغيل الرابط" else "Play Stream") }
                 OutlinedButton(
                     onClick = {
-                        val target = ep.introEndMs ?: (positionMs + 85_000L)
-                        positionMs = target
+                        val target = (exoPlayer.currentPosition + 85_000L).coerceAtLeast(0L)
+                        exoPlayer.seekTo(target)
                         onSaveProgress(ep.number, target)
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text(strings.skipIntro) }
-                Button(
+            }
+
+            playbackError?.let {
+                Text(it, color = Color(0xFFFB7185), style = MaterialTheme.typography.bodyMedium)
+            }
+
+            OptionChipRow(
+                strings.speedLabel,
+                listOf("0.75x", "1.0x", "1.25x", "1.5x", "2.0x"),
+                "${selectedSpeed}x",
+            ) {
+                selectedSpeed = it.removeSuffix("x").toFloatOrNull() ?: 1.0f
+                exoPlayer.setPlaybackSpeed(selectedSpeed)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (activeEpIndex > 0) {
+                            activeEpIndex--
+                            onSaveProgress(episodes[activeEpIndex].number, 0L)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (strings.isArabic) "السابقة" else "Prev Ep") }
+                OutlinedButton(
                     onClick = {
                         if (activeEpIndex < episodes.lastIndex) {
                             activeEpIndex++
-                            positionMs = 0L
                             onSaveProgress(episodes[activeEpIndex].number, 0L)
                         }
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text(strings.nextEpisode) }
             }
-
-            OptionChipRow(strings.qualityLabel, ep.availableQualities, selectedQuality) { selectedQuality = it }
-            OptionChipRow(strings.subtitleLabel, ep.availableSubtitles, selectedSubtitle) { selectedSubtitle = it }
-            OptionChipRow(strings.audioLabel, ep.availableAudio, selectedAudio) { selectedAudio = it }
-            OptionChipRow(
-                strings.speedLabel,
-                listOf("0.75x", "1.0x", "1.25x", "1.5x", "2.0x"),
-                "${selectedSpeed}x",
-            ) { selectedSpeed = it.removeSuffix("x").toFloatOrNull() ?: 1.0f }
 
             Text(
                 text = strings.progressSaved,

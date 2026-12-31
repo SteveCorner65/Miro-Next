@@ -104,6 +104,8 @@ data class MediaItem(
     val trackerLinks: List<TrackerLink> = emptyList(),
     val linkedAdaptationId: String? = null,
     val updatedAtEpochMs: Long = 0L,
+    val coverUrl: String = "",
+    val isRealSource: Boolean = false,
 ) {
     val progressFraction: Float
         get() = if (totalUnits <= 0) 0f else (completedUnits.toFloat() / totalUnits.toFloat()).coerceIn(0f, 1f)
