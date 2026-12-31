@@ -1,18 +1,22 @@
 # Progress Log — Miro-Next
 
-## 2026-12-31 — Milestone 2 (`0a50630`): Real APIs, Live Readers/Player, Keystore Security & SAF Backup
+## 2026-12-31 — Milestone 3 (`ac13141`): Room DB, WorkManager Offline Downloads, AniList GraphQL/OAuth, PiP & Tracks, Coil Cache & SAF Novel Import
 
-- Verified Milestone 1 (`a6e054b`) passed **GitHub Actions CI** (run `53003164373`: `conclusion: success` — unit tests + Preview & Stable APKs).
-- Added real **MangaDex API v5** client (`MangaDexSourceClient.kt`) with search, covers, AR/EN chapters, and `@Home` page URLs + unit tests (`MiroNetworkParsersTest.kt`).
-- Added real HTTPS **Extension Repository** `index.min.json` fetcher/parser (`ExtensionRepoClient.kt`) + unit tests.
-- Added real **OpenAI-compatible Cloud LLM** translation client (`CloudTranslationClient.kt`) with natural Arabic prompt & explicit consent check + unit tests.
-- Added **Android Keystore AES-GCM** encrypted credential storage (`SecureCredentialStore.kt`) so API keys are never stored in plaintext or backups.
-- Upgraded `UnifiedReaderScreen` to render **real chapter pages via Coil** (`SubcomposeAsyncImage`) with loading/error states and live chapter switching.
-- Upgraded `UnifiedPlayerScreen` to mount a **real `Media3 / ExoPlayer`** inside `AndroidView(PlayerView)` for HLS/MP4 playback, speed control, seek, error reporting, and resume persistence.
-- Added dedicated **`LightNovelReaderScreen`** with Arabic RTL / English LTR, Dark/Sepia/Light themes, font sizing, line spacing, and chapter progress save.
-- Wired **Android Storage Access Framework (`SAF`)** backup export & restore (`CreateDocument` / `OpenDocument`).
+- **GitHub Actions CI run `53010071252`: `success`** (4m 27s) — Unit Tests + Preview Debug APK + Stable Debug APK uploaded!
+- Added `:core:database` (Room + KSP): `MediaEntity`, `DownloadRecordEntity`, `HistoryEntryEntity`, `BookmarkEntity`, `ExtensionRepoEntity`, `MiroDao`, `MiroDatabase`.
+- Migrated `MiroViewModel` to persist library, progress, history, downloads, and extension repositories in **Room DB**.
+- Added **`ChapterDownloadWorker`** (`WorkManager`) downloading real MangaDex `@Home` images atomically (`.part` → `.jpg`) with Room status tracking and **automatic offline loading** in `UnifiedReaderScreen`.
+- Added **`AniListClient`** (real GraphQL public search for Anime/Manga + `SaveMediaListEntry` OAuth2 sync) with Keystore-encrypted token storage in `SecureCredentialStore` + `AniListClientTest`.
+- Added **`MiroApplication`** configuring bounded **Coil** memory (25%) and disk (120 MB) caches.
+- Upgraded **`UnifiedPlayerScreen`** (`ExoPlayer`) with real **Picture-in-Picture (`PiP`)**, **Landscape Fullscreen toggle**, and live stream track detection (`Tracks` listener).
+- Upgraded **`LightNovelReaderScreen`** with real **Android SAF `.txt`/`.md` import**.
 
-## 2026-12-31 — Milestone 1 (`a6e054b`): Initial Foundation
+## 2026-12-31 — Milestone 2 (`0a50630` → `3d336ce`)
 
-- Scaffolded `:app`, `:core:model`, `:core:designsystem`, `:core:data` with `stable` (`com.stevecorner65.miro`) and `preview` (`com.stevecorner65.miro.preview`) flavors.
-- Implemented 3 switchable UI profiles (`Dartotsu`, `Yugen`, `Yorumi`), Arabic RTL / English LTR, SHA-256 backup manager, licensing audits, CI workflow, and `REMAINING_TASKS_AR.md`.
+- **GitHub Actions CI run `53006803856`: `success`**.
+- Added real MangaDex API v5 client, Extension repo `index.min.json` client, Cloud LLM translation client, Keystore AES-GCM storage, Coil reader pages, live ExoPlayer, Light Novel reader, and SAF backup export/restore.
+
+## 2026-12-31 — Milestone 1 (`a6e054b`)
+
+- **GitHub Actions CI run `53003164373`: `success`**.
+- Initial multi-module Android scaffold, 3 switchable UI profiles (`Dartotsu`, `Yugen`, `Yorumi`), Arabic RTL / English LTR, SHA-256 backup manager, licensing audit, CI workflow, and `REMAINING_TASKS_AR.md`.
