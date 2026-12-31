@@ -1,0 +1,41 @@
+name: MIRO Cloudflare Admin API
+
+on:
+  push:
+    branches:
+      - main
+      - feature/cloudflare-admin-backend
+    paths:
+      - "backend/cloudflare-worker/**"
+      - ".github/workflows/cloudflare-admin-api.yml"
+  pull_request:
+    paths:
+      - "backend/cloudflare-worker/**"
+      - ".github/workflows/cloudflare-admin-api.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Type-check and test Worker
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend/cloudflare-worker
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/cloudflare-worker/package.json
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Type-check and run tests
+        run: npm run build
