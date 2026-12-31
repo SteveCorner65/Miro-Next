@@ -2,21 +2,45 @@
 
 - **Repository:** `https://github.com/SteveCorner65/Miro-Next`
 - **Branch:** `main`
-- **Latest Verified Commit:** `181d512` (`181d5123e16fe738dced6d748f1a85683442a432`)
-- **Verified CI Run:** GitHub Actions run `53016536736` (`conclusion: success`, 2m 24s — 26/26 JVM unit tests passing, Preview Debug APK & Stable Debug APK uploaded).
-- **Verified Artifact Names:** `miro-preview-debug-apk`, `miro-stable-debug-apk`
-- **Key Implemented & Verified Systems:**
-  - `:core:database` Room DB **v2** with explicit non-destructive `MIGRATION_1_2` (`media_items`, `download_records`, `history_entries`, `bookmarks`, `extension_repos`, `translation_cache`, `character_glossary`, `reward_events`).
-  - Live public discovery clients: `MangaDexSourceClient`, `AniListClient`, `JikanAnimeClient`, `KitsuClient`.
-  - Auth/Sync: AniList OAuth2 + MyAnimeList OAuth 2.0 PKCE (`MyAnimeListAuthClient`) with Android Keystore AES-GCM encrypted storage (`SecureCredentialStore`).
-  - Translation pipeline: `CloudTranslationClient` (consent-gated, quality check + 1 controlled retry), `ArabicTranslationQuality`, `DialogueContextProcessor` (RTL/LTR reading order, context windows, glossary gender, SFX separation, bubble-bounded Arabic typesetting), `LocalModelManager` (honest Yakuyomi NCNN ABI/SHA-256 status).
-  - Extension security: `ExtensionRepoClient` + `ExtensionSecurityValidator` (HTTPS-only, blocks localhost/traversal and unverified in-process execution).
-  - Offline downloads: `ChapterDownloadWorker` (`WorkManager`, atomic `.part` → `.jpg`, auto offline loading).
-  - Player & readers: `Media3 / ExoPlayer` (HLS/MP4, PiP, landscape fullscreen, live track detection), `UnifiedReaderScreen`, `LightNovelReaderScreen` (SAF `.txt`/`.md` import).
-  - Business/community systems: `ChapterAccessController` (configurable 10 free + 10 per completed rewarded ad, consent & dedup), `ProgressionEngine` (XP, levels, anti-farming, bilingual AR/EN titles & badges), `ProfileProgressionScreen`, `DeveloperDiagnosticsScreen`.
-  - 3 genuinely distinct switchable UI profiles (`Dartotsu`, `Yugen`, `Yorumi`) + Arabic RTL / English LTR + SHA-256 SAF backup/restore.
-- **Honest Remaining External/Native Items (Next Actions):**
-  1. Compile native `yakuyomi-engine` NCNN C++/JNI (`libyakuyomi_ncnn.so`) for `arm64-v8a` / `armeabi-v7a`, confirm upstream model licenses, and pin SHA-256 checksums for optional downloader.
-  2. Implement isolated sandbox runtime (QuickJS or separate signed process) + APK signature verification for third-party extensions.
-  3. Register MAL OAuth Client ID (`miro://oauth/mal`), AdMob App/Unit IDs + Server-Side Verification (SSV), and server-side RBAC backend for Developer Administration.
-  4. Configure release signing via GitHub Secrets and perform real-device / emulator UI testing.
+- **Latest pushed commit:** `0554098bde42a2acbc3068668634531282f4a029`
+- **Verified CI run:** [GitHub Actions #11](https://github.com/SteveCorner65/Miro-Next/actions/runs/53018535219) — conclusion: `success`.
+- **CI steps verified:** unit tests, Preview Debug APK build, Stable Debug APK build, SHA-256 checksum generation, and upload of all three artifacts.
+- **Artifacts:** `miro-preview-debug-apk`, `miro-stable-debug-apk`, `miro-apk-checksums-sha256`.
+- **Artifact retention at verification:** listed as unexpired, with expiry 2027-03-31.
+- **Important test boundary:** CI reports the unit-test step as successful. This is not evidence of real-device/emulator testing, production service setup, or complete native inference.
+
+## Implemented and CI-verified foundations
+
+- Room DB **v2** with explicit non-destructive `MIGRATION_1_2`.
+- Public discovery clients: `MangaDexSourceClient`, `AniListClient`, `JikanAnimeClient`, `KitsuClient`.
+- AniList OAuth2 and MyAnimeList OAuth 2.0 PKCE client; credential storage uses Android Keystore AES-GCM.
+- Cloud translation client, Arabic quality/context processing, glossary gender hints, reading-order handling, SFX separation and typesetting plans.
+- Android `Bitmap`/`Canvas` typesetting pipeline with perimeter-color sampling and RTL text layout. This is a heuristic renderer, not advanced AI inpainting.
+- Yakuyomi model manifest/status handling, ABI checks, SHA-256 validation and atomic model download manager.
+- Optional JNI bridge contract for `yakuyomi_ncnn`; the actual native shared library and inference implementation are not bundled.
+- Extension repository index/security validation and extension package/update/compatibility manager. External extension execution remains disabled pending an isolated runtime.
+- WorkManager offline chapter downloads, Coil cache, unified manga reader, Media3/ExoPlayer player foundation, and Light Novel SAF import.
+- Rewarded chapter accounting (configurable 10 free + 10 per completed reward), progression (XP/levels/titles/badges), and local diagnostics UI.
+- HTTPS Reward SSV client and HTTPS Admin API client that require configured server endpoints and bearer tokens; these clients do not constitute deployed production backends.
+- Three switchable UI profiles (Dartotsu, Yugen, Yorumi), Arabic RTL / English LTR, and SHA-256 SAF backup/restore.
+
+## Remaining work — do not mark complete prematurely
+
+1. Build and package actual NCNN C++/JNI binaries with Android NDK/CMake for supported ABIs; implement and test real model loading/inference. Verify model licenses and pinned artifacts.
+2. Deliver an isolated third-party extension runtime (separate process or suitable JS engine), signature verification, permission enforcement and lifecycle handling.
+3. Integrate the live AdMob SDK and deploy/verify production server-side reward callbacks, signature validation and duplicate-event protection.
+4. Deploy the production Developer Admin backend with server-side RBAC, admin provisioning, audit persistence and required management endpoints.
+5. Perform real-device/emulator testing, including reader, translation, downloads, player, migration/restore and UI flows.
+6. Configure release signing securely and validate a release build.
+7. Verify real anime streaming providers separately; Jikan/Kitsu/AniList are discovery/metadata services and do not supply licensed playback streams by themselves.
+
+## Latest commit scope (0554098)
+
+Adds the optional Yakuyomi JNI bridge contract, atomic SHA-256 model downloader, Android Bitmap/Canvas Arabic typesetting pipeline, extension package manager, reward SSV client, RBAC Admin API client, CI APK checksum generation and checksum artifact upload.
+
+## Continuation rules
+
+- Continue from `main` at the latest commit; inspect current code before changing anything.
+- Preserve existing package IDs, app identity, working features and migration safety.
+- Do not claim external/native systems are production-ready without actual integration and runtime evidence.
+- Run tests/builds after code changes, update this handoff and feature matrix, and report exact commit/run/artifact references.
