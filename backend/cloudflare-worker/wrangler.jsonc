@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "miro-admin-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-31",
+  "workers_dev": true,
+  "vars": {
+    "ENVIRONMENT": "production"
+  },
+  "limits": {
+    "cpu_ms": 10
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "miro-admin",
+      "database_id": "REPLACE_AFTER_CREATING_D1",
+      "migrations_dir": "migrations"
+    }
+  ]
+}
