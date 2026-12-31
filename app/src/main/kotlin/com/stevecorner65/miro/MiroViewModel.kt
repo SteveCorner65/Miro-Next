@@ -158,8 +158,9 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
     private fun evaluateLocalModels(context: Context): List<LocalModelStatus> {
         val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
         val root = File(context.filesDir, "models/yakuyomi")
+        val nativeLoaded = YakuyomiNativeBridge.isNativeLibraryLoaded
         return LocalModelManager.supportedManifest.map { spec ->
-            LocalModelManager.evaluateStatus(spec, deviceAbis = abis, modelsRootDir = root, nativeLibraryLoaded = false)
+            LocalModelManager.evaluateStatus(spec, deviceAbis = abis, modelsRootDir = root, nativeLibraryLoaded = nativeLoaded)
         }
     }
 

@@ -34,6 +34,11 @@ jobs:
       - name: Build Stable Debug APK
         run: gradle :app:assembleStableDebug --no-daemon
 
+      - name: Generate APK SHA-256 Checksums
+        run: |
+          sha256sum app/build/outputs/apk/preview/debug/*.apk app/build/outputs/apk/stable/debug/*.apk > apk-checksums.sha256
+          cat apk-checksums.sha256
+
       - name: Upload Preview APK
         uses: actions/upload-artifact@v4
         with:
@@ -45,3 +50,9 @@ jobs:
         with:
           name: miro-stable-debug-apk
           path: app/build/outputs/apk/stable/debug/*.apk
+
+      - name: Upload APK Checksums
+        uses: actions/upload-artifact@v4
+        with:
+          name: miro-apk-checksums-sha256
+          path: apk-checksums.sha256
