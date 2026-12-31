@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Primary Arabic Localization (RTL) -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_library">المكتبة</string>
+    <string name="nav_search">البحث</string>
+    <string name="nav_extensions">الإضافات</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="continue_reading">متابعة القراءة والمشاهدة</string>
+    <string name="featured_now">مختارات مميزة</string>
+    <string name="library_title">المكتبة الموحدة</string>
+    <string name="search_hint">ابحث بالعربية أو الإنجليزية أو اليابانية...</string>
+    <string name="settings_title">إعدادات MIRO</string>
+    <string name="profile_selector">نمط الواجهة (3 واجهات قابلة للتبديل)</string>
+    <string name="language_selector">لغة التطبيق</string>
+    <string name="open_reader">فتح القارئ</string>
+    <string name="open_player">تشغيل الأنمي</string>
+    <string name="translation_title">محرك الترجمة (Yakuyomi)</string>
+    <string name="backup_title">النسخ الاحتياطي والاستعادة</string>
+    <string name="extensions_title">منظومة الإضافات الخارجية</string>
+</resources>
