@@ -1,11 +1,14 @@
 package com.stevecorner65.miro
 
+import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.util.Rational
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +20,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,7 +34,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -50,9 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem as Media3Item
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.SubcomposeAsyncImage
@@ -66,14 +73,16 @@ import com.stevecorner65.miro.core.model.TranslationMode
 
 /**
  * Unified Manga / Manhwa / Manhua / Webtoon reader shared across all 3 UI profiles.
- * Renders real MangaDex @Home chapter pages via Coil when `pageUrls` are available,
- * supports zoom, spacing, RTL/LTR, reading modes, progress save, and translation overlay.
+ * - Automatically serves offline downloaded pages from Room/WorkManager when present.
+ * - Loads live MangaDex @Home pages via bounded Coil cache when online.
+ * - Supports RTL/LTR, reading modes, spacing, progress save, and Cloud LLM translation.
  */
 @Composable
 fun UnifiedReaderScreen(
     item: MediaItem,
     chapters: List<ChapterUnit>,
     pageUrls: List<String>,
+    isOfflineLoaded: Boolean,
     isLoading: Boolean,
     lastTranslatedText: String,
     isTranslating: Boolean,
@@ -82,6 +91,7 @@ fun UnifiedReaderScreen(
     onBack: () -> Unit,
     onLoadChapters: () -> Unit,
     onSelectChapter: (String) -> Unit,
+    onDownloadChapter: (chapterId: String, chapterTitle: String) -> Unit,
     onSetReaderMode: (ReaderMode) -> Unit,
     onSetDirection: (ReadingDirection) -> Unit,
     onSetSpacing: (Int) -> Unit,
@@ -95,8 +105,8 @@ fun UnifiedReaderScreen(
 
     var currentPage by remember(item.id) { mutableIntStateOf(item.lastPageIndex) }
     var showTranslated by remember { mutableStateOf(false) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
     var selectedChapterId by remember(chapters) { mutableStateOf(chapters.firstOrNull()?.id ?: "") }
+    val selectedChapter = chapters.find { it.id == selectedChapterId } ?: chapters.firstOrNull()
     val totalPages = if (pageUrls.isNotEmpty()) pageUrls.size else 1
 
     Column(
@@ -117,10 +127,25 @@ fun UnifiedReaderScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(
-                        text = "${if (item.isRealSource) "MangaDex Live" else strings.readerTitle} · ${currentPage + 1}/$totalPages · ${preferences.readingDirection.name}",
+                        text = buildString {
+                            append(if (isOfflineLoaded) "OFFLINE" else if (item.isRealSource) "LIVE" else strings.readerTitle)
+                            append(" · ${currentPage + 1}/$totalPages · ${preferences.readingDirection.name}")
+                        },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isOfflineLoaded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (selectedChapter != null && item.isRealSource && !item.id.startsWith("anilist_")) {
+                    IconButton(
+                        onClick = {
+                            onDownloadChapter(
+                                selectedChapter.id,
+                                if (strings.isArabic) selectedChapter.titleAr else selectedChapter.titleEn,
+                            )
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = "Download chapter")
+                    }
                 }
                 FilterChip(
                     selected = showTranslated,
@@ -131,7 +156,6 @@ fun UnifiedReaderScreen(
             }
         }
 
-        // Chapter selector bar
         if (chapters.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier
@@ -140,7 +164,7 @@ fun UnifiedReaderScreen(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(chapters.take(25), key = { it.id }) { ch ->
+                items(chapters.take(30), key = { it.id }) { ch ->
                     FilterChip(
                         selected = ch.id == selectedChapterId,
                         onClick = {
@@ -154,7 +178,6 @@ fun UnifiedReaderScreen(
             }
         }
 
-        // Reader mode & direction strip
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -178,16 +201,13 @@ fun UnifiedReaderScreen(
             }
         }
 
-        // Reader canvas
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) {
             when {
-                isLoading -> {
-                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                }
+                isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
                 pageUrls.isNotEmpty() -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -199,14 +219,12 @@ fun UnifiedReaderScreen(
                                     model = url,
                                     contentDescription = "Page ${index + 1}",
                                     contentScale = ContentScale.FillWidth,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = if (zoomScale <= 1.05f) 0.dp else 4.dp),
+                                    modifier = Modifier.fillMaxWidth(),
                                     loading = {
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(280.dp),
+                                                .height(260.dp),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             CircularProgressIndicator()
@@ -216,7 +234,7 @@ fun UnifiedReaderScreen(
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(180.dp)
+                                                .height(160.dp)
                                                 .background(MaterialTheme.colorScheme.surfaceVariant),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -257,15 +275,14 @@ fun UnifiedReaderScreen(
                         Column(
                             modifier = Modifier.padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
                                 text = if (showTranslated && lastTranslatedText.isNotBlank()) {
                                     lastTranslatedText
                                 } else if (strings.isArabic) {
-                                    "لا توجد صفحات حقيقية محمّلة بعد.\nابحث عن أي مانغا عبر MangaDex في تبويب البحث لفتح صفحاتها الفعلية هنا."
+                                    "ابحث عن أي مانغا/مانهوا/ويبتون عبر MangaDex أو AniList في تبويب البحث لقراءة الصفحات الفعلية وتنزيلها للقراءة بدون إنترنت."
                                 } else {
-                                    "No live pages loaded yet.\nSearch any title via MangaDex in the Search tab to read real chapter pages here."
+                                    "Search any Manga/Manhwa/Webtoon via MangaDex or AniList in Search to read real pages and download chapters for offline reading."
                                 },
                                 textAlign = TextAlign.Center,
                                 fontWeight = FontWeight.Medium,
@@ -276,7 +293,6 @@ fun UnifiedReaderScreen(
             }
         }
 
-        // Translation & navigation bar
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -284,11 +300,7 @@ fun UnifiedReaderScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Spacing ${preferences.readerPageSpacingDp}dp",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text("Spacing ${preferences.readerPageSpacingDp}dp", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         TranslationMode.entries.forEach { mode ->
                             FilterChip(
@@ -312,10 +324,7 @@ fun UnifiedReaderScreen(
                         )
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
                             val next = (currentPage - 1).coerceAtLeast(0)
@@ -366,9 +375,12 @@ fun UnifiedReaderScreen(
 }
 
 /**
- * Unified Anime Player backed by a REAL AndroidX Media3 / ExoPlayer instance.
- * Plays user-supplied or source-supplied HLS (.m3u8) and MP4 streams with error recovery,
- * playback speed control, seek/resume, and position persistence.
+ * Unified Anime Player backed by REAL AndroidX Media3 / ExoPlayer with:
+ * - Real HLS (.m3u8) / MP4 playback
+ * - Real Picture-in-Picture (PiP) mode
+ * - Real Landscape Fullscreen toggle
+ * - Real detected audio & subtitle track listing from the active stream
+ * - Speed control, skip intro, error handling, and Room position persistence
  */
 @Composable
 fun UnifiedPlayerScreen(
@@ -378,11 +390,14 @@ fun UnifiedPlayerScreen(
     onSaveProgress: (episodeNumber: Int, positionMs: Long) -> Unit,
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     val episodes = remember(item.id) { SampleCatalog.episodesFor(item.id) }
     var activeEpIndex by remember { mutableIntStateOf((item.completedUnits - 1).coerceIn(0, episodes.lastIndex)) }
     var streamUrlInput by remember { mutableStateOf(episodes[activeEpIndex].streamUrl) }
     var selectedSpeed by remember { mutableFloatStateOf(1.0f) }
+    var isLandscape by remember { mutableStateOf(false) }
     var playbackError by remember { mutableStateOf<String?>(null) }
+    var detectedTracksInfo by remember { mutableStateOf("") }
 
     val exoPlayer = remember(context) {
         ExoPlayer.Builder(context).build().apply {
@@ -390,6 +405,13 @@ fun UnifiedPlayerScreen(
                 object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         playbackError = error.localizedMessage ?: "Playback error (${error.errorCodeName})"
+                    }
+
+                    override fun onTracksChanged(tracks: Tracks) {
+                        val audioCount = tracks.groups.count { it.type == C.TRACK_TYPE_AUDIO }
+                        val textCount = tracks.groups.count { it.type == C.TRACK_TYPE_TEXT }
+                        val videoCount = tracks.groups.count { it.type == C.TRACK_TYPE_VIDEO }
+                        detectedTracksInfo = "Video: $videoCount · Audio: $audioCount · Subtitles: $textCount"
                     }
                 },
             )
@@ -399,6 +421,7 @@ fun UnifiedPlayerScreen(
     DisposableEffect(exoPlayer) {
         onDispose {
             onSaveProgress(episodes[activeEpIndex].number, exoPlayer.currentPosition.coerceAtLeast(0L))
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             exoPlayer.release()
         }
     }
@@ -435,14 +458,35 @@ fun UnifiedPlayerScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium, color = Color.White)
                 Text(
-                    text = if (strings.isArabic) "${ep.titleAr} · Media3 / ExoPlayer" else "${ep.titleEn} · Media3 / ExoPlayer",
+                    text = if (detectedTracksInfo.isNotBlank()) detectedTracksInfo else "Media3 / ExoPlayer",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
+            IconButton(
+                onClick = {
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(Rational(16, 9))
+                        .build()
+                    runCatching { activity?.enterPictureInPictureMode(params) }
+                },
+            ) {
+                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Picture in Picture", tint = Color.White)
+            }
+            IconButton(
+                onClick = {
+                    isLandscape = !isLandscape
+                    activity?.requestedOrientation = if (isLandscape) {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                },
+            ) {
+                Icon(Icons.Rounded.Fullscreen, contentDescription = "Toggle landscape", tint = Color.White)
+            }
         }
 
-        // REAL ExoPlayer PlayerView
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -452,7 +496,7 @@ fun UnifiedPlayerScreen(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(230.dp)
+                .height(if (isLandscape) 300.dp else 230.dp)
                 .background(Color.Black),
         )
 
@@ -518,11 +562,7 @@ fun UnifiedPlayerScreen(
                 ) { Text(strings.nextEpisode) }
             }
 
-            Text(
-                text = strings.progressSaved,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
+            Text(strings.progressSaved, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
     }
 }

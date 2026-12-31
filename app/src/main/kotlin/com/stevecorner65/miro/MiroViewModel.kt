@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.stevecorner65.miro.core.data.AniListClient
 import com.stevecorner65.miro.core.data.BackupManager
 import com.stevecorner65.miro.core.data.CloudTranslationClient
 import com.stevecorner65.miro.core.data.CrossSourceMatcher
@@ -11,6 +12,11 @@ import com.stevecorner65.miro.core.data.ExtensionRepoClient
 import com.stevecorner65.miro.core.data.MangaDexSourceClient
 import com.stevecorner65.miro.core.data.SampleCatalog
 import com.stevecorner65.miro.core.data.TranslationQueueController
+import com.stevecorner65.miro.core.database.DownloadRecordEntity
+import com.stevecorner65.miro.core.database.ExtensionRepoEntity
+import com.stevecorner65.miro.core.database.HistoryEntryEntity
+import com.stevecorner65.miro.core.database.MediaEntity
+import com.stevecorner65.miro.core.database.MiroDatabase
 import com.stevecorner65.miro.core.model.AppLanguage
 import com.stevecorner65.miro.core.model.AppPreferences
 import com.stevecorner65.miro.core.model.BackupPayload
@@ -28,6 +34,7 @@ import com.stevecorner65.miro.core.model.UiProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -36,14 +43,17 @@ import kotlinx.serialization.json.Json
 data class MiroUiState(
     val preferences: AppPreferences = AppPreferences(),
     val items: List<MediaItem> = SampleCatalog.items,
-    val liveSearchResults: List<MediaItem> = emptyList(),
+    val downloads: List<DownloadRecordEntity> = emptyList(),
+    val history: List<HistoryEntryEntity> = emptyList(),
     val isSearchingLive: Boolean = false,
     val activeChapters: List<ChapterUnit> = emptyList(),
     val activePageUrls: List<String> = emptyList(),
+    val isOfflineChapterLoaded: Boolean = false,
     val isLoadingReader: Boolean = false,
     val lastTranslatedText: String = "",
     val isTranslating: Boolean = false,
     val hasCloudApiKey: Boolean = false,
+    val hasAniListToken: Boolean = false,
     val repos: List<ExtensionRepo> = SampleCatalog.defaultRepos,
     val extensions: List<ExtensionInfo> = SampleCatalog.sampleExtensions,
     val isRefreshingRepos: Boolean = false,
@@ -52,112 +62,172 @@ data class MiroUiState(
 )
 
 class MiroViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefsStore = application.getSharedPreferences("miro_state_v1", Context.MODE_PRIVATE)
+    private val appContext = application.applicationContext
+    private val prefsStore = application.getSharedPreferences("miro_prefs_v2", Context.MODE_PRIVATE)
     private val credentialStore = SecureCredentialStore(application)
+    private val dao = MiroDatabase.getInstance(application).miroDao()
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val mangaDexClient = MangaDexSourceClient()
+    private val aniListClient = AniListClient()
     private val extensionRepoClient = ExtensionRepoClient()
     private val cloudTranslationClient = CloudTranslationClient()
     val translationQueue = TranslationQueueController(maxQueueSize = 6)
 
-    private val _state = MutableStateFlow(loadInitialState())
+    private val _state = MutableStateFlow(
+        MiroUiState(
+            preferences = loadPreferences(),
+            hasCloudApiKey = credentialStore.hasApiKey(),
+            hasAniListToken = credentialStore.hasAniListToken(),
+        ),
+    )
     val state: StateFlow<MiroUiState> = _state.asStateFlow()
 
-    private fun loadInitialState(): MiroUiState {
-        val loadedPrefs = prefsStore.getString(KEY_PREFS, null)?.let {
+    init {
+        viewModelScope.launch {
+            // Seed Room DB once if empty
+            val existingMedia = dao.observeAllMedia().first()
+            if (existingMedia.isEmpty()) {
+                dao.upsertMediaAll(SampleCatalog.items.map(MediaEntity::fromDomain))
+            }
+            val existingRepos = dao.observeRepos().first()
+            if (existingRepos.isEmpty()) {
+                dao.upsertRepos(SampleCatalog.defaultRepos.map(ExtensionRepoEntity::fromDomain))
+            }
+        }
+        viewModelScope.launch {
+            dao.observeAllMedia().collect { entities ->
+                if (entities.isNotEmpty()) {
+                    _state.update { it.copy(items = entities.map(MediaEntity::toDomain)) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            dao.observeRepos().collect { entities ->
+                if (entities.isNotEmpty()) {
+                    _state.update { it.copy(repos = entities.map(ExtensionRepoEntity::toDomain)) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            dao.observeDownloads().collect { list ->
+                _state.update { it.copy(downloads = list) }
+            }
+        }
+        viewModelScope.launch {
+            dao.observeHistory().collect { list ->
+                _state.update { it.copy(history = list) }
+            }
+        }
+    }
+
+    private fun loadPreferences(): AppPreferences =
+        prefsStore.getString(KEY_PREFS, null)?.let {
             runCatching { json.decodeFromString<AppPreferences>(it) }.getOrNull()
         } ?: AppPreferences()
 
-        val loadedProgress = prefsStore.getString(KEY_PROGRESS, null)?.let {
-            runCatching { json.decodeFromString<List<ProgressSnapshot>>(it) }.getOrNull()
-        }.orEmpty()
-
-        val mergedItems = SampleCatalog.items.map { base ->
-            val snap = loadedProgress.find { it.mediaId == base.id }
-            if (snap != null) CrossSourceMatcher.mergeProgress(base, snap) else base
-        }
-
-        val loadedRepos = prefsStore.getString(KEY_REPOS, null)?.let {
-            runCatching { json.decodeFromString<List<ExtensionRepo>>(it) }.getOrNull()
-        } ?: SampleCatalog.defaultRepos
-
-        return MiroUiState(
-            preferences = loadedPrefs,
-            items = mergedItems,
-            repos = loadedRepos,
-            hasCloudApiKey = credentialStore.hasApiKey(),
-        )
+    private fun persistPreferences(prefs: AppPreferences) {
+        prefsStore.edit().putString(KEY_PREFS, json.encodeToString(prefs)).apply()
     }
 
-    private fun persist() {
-        val current = _state.value
-        val snapshots = current.items.map {
-            ProgressSnapshot(
-                mediaId = it.id,
-                completedUnits = it.completedUnits,
-                lastPageIndex = it.lastPageIndex,
-                lastPlaybackPositionMs = it.lastPlaybackPositionMs,
-                isFavorite = it.isFavorite,
-                libraryStatus = it.libraryStatus,
-                updatedAtEpochMs = it.updatedAtEpochMs,
-            )
-        }
-        prefsStore.edit()
-            .putString(KEY_PREFS, json.encodeToString(current.preferences))
-            .putString(KEY_PROGRESS, json.encodeToString(snapshots))
-            .putString(KEY_REPOS, json.encodeToString(current.repos))
-            .apply()
-    }
-
-    // --- Real MangaDex API integration ---
+    // --- Real MangaDex API v5 Search, Chapters, Pages & Offline Fallback ---
     fun searchMangaDex(query: String) {
         viewModelScope.launch {
-            _state.update { it.copy(isSearchingLive = true, statusBanner = null) }
+            _state.update { it.copy(isSearchingLive = true) }
             val result = mangaDexClient.searchManga(query, limit = 20)
             result.fold(
                 onSuccess = { remoteItems ->
-                    _state.update { current ->
-                        val mergedCatalog = CrossSourceMatcher.deduplicateByCanonicalKey(current.items + remoteItems)
-                        current.copy(
+                    dao.upsertMediaAll(remoteItems.map(MediaEntity::fromDomain))
+                    _state.update {
+                        it.copy(
                             isSearchingLive = false,
-                            liveSearchResults = remoteItems,
-                            items = mergedCatalog,
-                            statusBanner = "MangaDex: ${remoteItems.size} results loaded",
+                            statusBanner = "MangaDex: ${remoteItems.size} live results saved to Room DB",
                         )
                     }
                 },
                 onFailure = { err ->
                     _state.update {
+                        it.copy(isSearchingLive = false, statusBanner = "MangaDex error: ${err.message}")
+                    }
+                },
+            )
+        }
+    }
+
+    // --- Real AniList GraphQL Discovery (Anime & Manga) ---
+    fun searchAniList(query: String, isAnime: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSearchingLive = true) }
+            val result = aniListClient.searchMedia(query, isAnime = isAnime, perPage = 15)
+            result.fold(
+                onSuccess = { remoteItems ->
+                    dao.upsertMediaAll(remoteItems.map(MediaEntity::fromDomain))
+                    _state.update {
                         it.copy(
                             isSearchingLive = false,
-                            statusBanner = "MangaDex error: ${err.message}",
+                            statusBanner = "AniList: ${remoteItems.size} live results loaded",
                         )
                     }
+                },
+                onFailure = { err ->
+                    _state.update {
+                        it.copy(isSearchingLive = false, statusBanner = "AniList error: ${err.message}")
+                    }
+                },
+            )
+        }
+    }
+
+    fun saveAniListToken(token: String) {
+        credentialStore.saveAniListToken(token)
+        _state.update {
+            it.copy(
+                hasAniListToken = credentialStore.hasAniListToken(),
+                statusBanner = if (token.isBlank()) "AniList token cleared" else "AniList token encrypted (Android Keystore)",
+            )
+        }
+    }
+
+    fun syncItemToAniList(item: MediaItem) {
+        val token = credentialStore.getAniListToken()
+        val remoteId = item.id.removePrefix("anilist_").toIntOrNull()
+        if (remoteId == null) {
+            _state.update { it.copy(statusBanner = "This title is not linked to an AniList ID.") }
+            return
+        }
+        viewModelScope.launch {
+            val res = aniListClient.syncProgress(remoteId, item.completedUnits, token)
+            res.fold(
+                onSuccess = { synced ->
+                    _state.update { it.copy(statusBanner = "AniList synced progress: $synced") }
+                },
+                onFailure = { err ->
+                    _state.update { it.copy(statusBanner = "AniList sync failed: ${err.message}") }
                 },
             )
         }
     }
 
     fun loadMangaChapters(item: MediaItem) {
-        if (!item.isRealSource) {
+        if (!item.isRealSource || item.id.startsWith("anilist_")) {
             _state.update {
                 it.copy(
                     activeChapters = SampleCatalog.chaptersFor(item.id),
                     activePageUrls = emptyList(),
+                    isOfflineChapterLoaded = false,
                     isLoadingReader = false,
                 )
             }
             return
         }
         viewModelScope.launch {
-            _state.update { it.copy(isLoadingReader = true, activePageUrls = emptyList()) }
+            _state.update { it.copy(isLoadingReader = true, activePageUrls = emptyList(), isOfflineChapterLoaded = false) }
             val res = mangaDexClient.fetchChapters(item.id, languages = listOf("ar", "en"))
             res.fold(
                 onSuccess = { chapters ->
                     _state.update { it.copy(activeChapters = chapters, isLoadingReader = false) }
                     if (chapters.isNotEmpty()) {
-                        loadChapterPages(chapters.first().id)
+                        loadChapterPages(item.id, chapters.first().id)
                     } else {
                         _state.update { it.copy(statusBanner = "No Arabic/English chapters found on MangaDex.") }
                     }
@@ -171,15 +241,28 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadChapterPages(chapterId: String) {
+    fun loadChapterPages(mediaId: String, chapterId: String) {
         viewModelScope.launch {
-            _state.update { it.copy(isLoadingReader = true) }
+            val offlineUris = ChapterDownloadWorker.listLocalPageUris(appContext, mediaId, chapterId)
+            if (offlineUris.isNotEmpty()) {
+                _state.update {
+                    it.copy(
+                        activePageUrls = offlineUris,
+                        isOfflineChapterLoaded = true,
+                        isLoadingReader = false,
+                        statusBanner = "Loaded ${offlineUris.size} offline pages",
+                    )
+                }
+                return@launch
+            }
+            _state.update { it.copy(isLoadingReader = true, isOfflineChapterLoaded = false) }
             val res = mangaDexClient.fetchChapterPages(chapterId, dataSaver = true)
             res.fold(
                 onSuccess = { urls ->
                     _state.update {
                         it.copy(
                             activePageUrls = urls,
+                            isOfflineChapterLoaded = false,
                             isLoadingReader = false,
                             statusBanner = "Loaded ${urls.size} real pages",
                         )
@@ -194,6 +277,11 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadChapterOffline(mediaId: String, chapterId: String, chapterTitle: String) {
+        ChapterDownloadWorker.enqueue(appContext, mediaId, chapterId, chapterTitle)
+        _state.update { it.copy(statusBanner = "Queued offline download: $chapterTitle") }
+    }
+
     // --- Real Extension Repo Refresh ---
     fun refreshExtensionRepo(repo: ExtensionRepo) {
         viewModelScope.launch {
@@ -206,7 +294,7 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
                         current.copy(
                             extensions = others + fetched.take(40),
                             isRefreshingRepos = false,
-                            statusBanner = "Fetched ${fetched.size} extension entries from ${repo.name}",
+                            statusBanner = "Fetched ${fetched.size} entries from ${repo.name}",
                         )
                     }
                 },
@@ -219,7 +307,7 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- Real Cloud LLM Translation + Android Keystore API Key ---
+    // --- Real Cloud LLM Translation + Android Keystore ---
     fun saveCloudApiKey(key: String) {
         credentialStore.saveApiKey(key)
         _state.update {
@@ -248,103 +336,86 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 onFailure = { err ->
                     _state.update {
-                        it.copy(
-                            isTranslating = false,
-                            statusBanner = "Translation error: ${err.message}",
-                        )
+                        it.copy(isTranslating = false, statusBanner = "Translation error: ${err.message}")
                     }
                 },
             )
         }
     }
 
-    // --- Standard State / Persistence Operations ---
+    // --- Persistent UI/Library/Progress Mutations via Room ---
     fun setUiProfile(profile: UiProfile) {
-        _state.update { it.copy(preferences = it.preferences.copy(uiProfile = profile)) }
-        persist()
+        val updated = _state.value.preferences.copy(uiProfile = profile)
+        _state.update { it.copy(preferences = updated) }
+        persistPreferences(updated)
     }
 
     fun setLanguage(language: AppLanguage) {
-        _state.update { it.copy(preferences = it.preferences.copy(language = language)) }
-        persist()
+        val updated = _state.value.preferences.copy(language = language)
+        _state.update { it.copy(preferences = updated) }
+        persistPreferences(updated)
     }
 
     fun toggleFavorite(mediaId: String) {
+        val item = _state.value.items.find { it.id == mediaId } ?: return
         val now = System.currentTimeMillis()
-        _state.update { current ->
-            current.copy(
-                items = current.items.map {
-                    if (it.id == mediaId) it.copy(isFavorite = !it.isFavorite, updatedAtEpochMs = now) else it
-                },
-            )
-        }
-        persist()
+        viewModelScope.launch { dao.setFavorite(mediaId, !item.isFavorite, now) }
     }
 
     fun updateReaderProgress(mediaId: String, completedChapters: Int, pageIndex: Int) {
         val now = System.currentTimeMillis()
-        _state.update { current ->
-            current.copy(
-                items = current.items.map {
-                    if (it.id == mediaId) {
-                        it.copy(
-                            completedUnits = if (it.totalUnits > 0) completedChapters.coerceIn(0, it.totalUnits) else completedChapters.coerceAtLeast(0),
-                            lastPageIndex = pageIndex.coerceAtLeast(0),
-                            updatedAtEpochMs = now,
-                        )
-                    } else {
-                        it
-                    }
-                },
+        viewModelScope.launch {
+            dao.updateReaderProgress(mediaId, completedChapters.coerceAtLeast(0), pageIndex.coerceAtLeast(0), now)
+            dao.insertHistory(
+                HistoryEntryEntity(
+                    mediaId = mediaId,
+                    unitLabel = "Ch $completedChapters · p${pageIndex + 1}",
+                    pageOrPosition = pageIndex.toLong(),
+                    visitedAtEpochMs = now,
+                ),
             )
         }
-        persist()
     }
 
     fun updatePlayerProgress(mediaId: String, completedEpisodes: Int, positionMs: Long) {
         val now = System.currentTimeMillis()
-        _state.update { current ->
-            current.copy(
-                items = current.items.map {
-                    if (it.id == mediaId) {
-                        it.copy(
-                            completedUnits = if (it.totalUnits > 0) completedEpisodes.coerceIn(0, it.totalUnits) else completedEpisodes.coerceAtLeast(0),
-                            lastPlaybackPositionMs = positionMs.coerceAtLeast(0L),
-                            updatedAtEpochMs = now,
-                        )
-                    } else {
-                        it
-                    }
-                },
-            )
-        }
-        persist()
-    }
-
-    fun setReaderMode(mode: ReaderMode) {
-        _state.update { it.copy(preferences = it.preferences.copy(readerMode = mode)) }
-        persist()
-    }
-
-    fun setReadingDirection(direction: ReadingDirection) {
-        _state.update { it.copy(preferences = it.preferences.copy(readingDirection = direction)) }
-        persist()
-    }
-
-    fun setReaderSpacing(spacingDp: Int) {
-        _state.update { it.copy(preferences = it.preferences.copy(readerPageSpacingDp = spacingDp.coerceIn(0, 24))) }
-        persist()
-    }
-
-    fun updateTranslationConfig(transform: (TranslationConfig) -> TranslationConfig) {
-        _state.update {
-            it.copy(
-                preferences = it.preferences.copy(
-                    translationConfig = transform(it.preferences.translationConfig),
+        viewModelScope.launch {
+            dao.updatePlayerProgress(mediaId, completedEpisodes.coerceAtLeast(0), positionMs.coerceAtLeast(0L), now)
+            dao.insertHistory(
+                HistoryEntryEntity(
+                    mediaId = mediaId,
+                    unitLabel = "Ep $completedEpisodes · ${positionMs / 1000}s",
+                    pageOrPosition = positionMs,
+                    visitedAtEpochMs = now,
                 ),
             )
         }
-        persist()
+    }
+
+    fun setReaderMode(mode: ReaderMode) {
+        val updated = _state.value.preferences.copy(readerMode = mode)
+        _state.update { it.copy(preferences = updated) }
+        persistPreferences(updated)
+    }
+
+    fun setReadingDirection(direction: ReadingDirection) {
+        val updated = _state.value.preferences.copy(readingDirection = direction)
+        _state.update { it.copy(preferences = updated) }
+        persistPreferences(updated)
+    }
+
+    fun setReaderSpacing(spacingDp: Int) {
+        val updated = _state.value.preferences.copy(readerPageSpacingDp = spacingDp.coerceIn(0, 24))
+        _state.update { it.copy(preferences = updated) }
+        persistPreferences(updated)
+    }
+
+    fun updateTranslationConfig(transform: (TranslationConfig) -> TranslationConfig) {
+        val updated = _state.value.preferences.copy(
+            translationConfig = transform(_state.value.preferences.translationConfig),
+        )
+        _state.update { it.copy(preferences = updated) }
+        persistPreferences(updated)
     }
 
     fun enqueueTranslation(mediaId: String, chapterId: String, pageIndex: Int) {
@@ -362,14 +433,8 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleRepo(repoId: String) {
-        _state.update { current ->
-            current.copy(
-                repos = current.repos.map {
-                    if (it.id == repoId) it.copy(enabled = !it.enabled) else it
-                },
-            )
-        }
-        persist()
+        val repo = _state.value.repos.find { it.id == repoId } ?: return
+        viewModelScope.launch { dao.upsertRepo(ExtensionRepoEntity.fromDomain(repo.copy(enabled = !repo.enabled))) }
     }
 
     fun addCustomRepo(name: String, url: String, type: ExtensionType) {
@@ -381,8 +446,8 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
             type = type,
             enabled = true,
         )
-        _state.update { it.copy(repos = it.repos + newRepo, statusBanner = "Added repository: ${newRepo.name}") }
-        persist()
+        viewModelScope.launch { dao.upsertRepo(ExtensionRepoEntity.fromDomain(newRepo)) }
+        _state.update { it.copy(statusBanner = "Added repository: ${newRepo.name}") }
     }
 
     fun buildBackupJson(): String {
@@ -415,20 +480,17 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
         val parsed = BackupManager.validateAndParse(rawJson)
         parsed.fold(
             onSuccess = { payload ->
-                _state.update { current ->
-                    val mergedItems = current.items.map { local ->
+                viewModelScope.launch {
+                    val currentItems = _state.value.items
+                    val merged = currentItems.map { local ->
                         val incoming = payload.progressItems.find { it.mediaId == local.id }
                         if (incoming != null) CrossSourceMatcher.mergeProgress(local, incoming) else local
                     }
-                    current.copy(
-                        preferences = payload.preferences,
-                        items = mergedItems,
-                        repos = (current.repos + payload.customRepos).distinctBy { it.id },
-                        lastBackupJson = rawJson,
-                        statusBanner = "Restored backup cleanly (${payload.progressItems.size} items, SHA-256 verified)",
-                    )
+                    dao.upsertMediaAll(merged.map(MediaEntity::fromDomain))
+                    dao.upsertRepos(payload.customRepos.map(ExtensionRepoEntity::fromDomain))
                 }
-                persist()
+                _state.update { it.copy(preferences = payload.preferences, lastBackupJson = rawJson, statusBanner = "Restored ${payload.progressItems.size} items (SHA-256 verified)") }
+                persistPreferences(payload.preferences)
             },
             onFailure = { err ->
                 _state.update { it.copy(statusBanner = "Restore failed: ${err.message}") }
@@ -455,8 +517,6 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private companion object {
-        const val KEY_PREFS = "prefs_json"
-        const val KEY_PROGRESS = "progress_json"
-        const val KEY_REPOS = "repos_json"
+        const val KEY_PREFS = "prefs_json_v2"
     }
 }

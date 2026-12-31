@@ -11,8 +11,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Android Keystore-backed AES-GCM credential storage for Cloud LLM API keys.
- * API keys are NEVER stored in plaintext backups, logs, or source code.
+ * Android Keystore-backed AES-GCM credential storage for Cloud LLM API keys
+ * and AniList OAuth tokens. Secrets are NEVER stored in plaintext backups or logs.
  */
 class SecureCredentialStore(context: Context) {
     private val prefs = context.getSharedPreferences("miro_secure_creds", Context.MODE_PRIVATE)
@@ -36,9 +36,9 @@ class SecureCredentialStore(context: Context) {
         return generator.generateKey()
     }
 
-    fun saveApiKey(value: String) {
+    private fun saveSecret(prefKey: String, value: String) {
         if (value.isBlank()) {
-            prefs.edit().remove(PREF_API_KEY).apply()
+            prefs.edit().remove(prefKey).apply()
             return
         }
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -48,11 +48,11 @@ class SecureCredentialStore(context: Context) {
         val combined = ByteArray(iv.size + encrypted.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
-        prefs.edit().putString(PREF_API_KEY, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
+        prefs.edit().putString(prefKey, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
     }
 
-    fun getApiKey(): String {
-        val encoded = prefs.getString(PREF_API_KEY, null) ?: return ""
+    private fun getSecret(prefKey: String): String {
+        val encoded = prefs.getString(prefKey, null) ?: return ""
         return runCatching {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
             val iv = combined.copyOfRange(0, GCM_IV_LENGTH)
@@ -63,13 +63,20 @@ class SecureCredentialStore(context: Context) {
         }.getOrDefault("")
     }
 
+    fun saveApiKey(value: String) = saveSecret(PREF_API_KEY, value)
+    fun getApiKey(): String = getSecret(PREF_API_KEY)
     fun hasApiKey(): Boolean = getApiKey().isNotBlank()
+
+    fun saveAniListToken(value: String) = saveSecret(PREF_ANILIST_TOKEN, value)
+    fun getAniListToken(): String = getSecret(PREF_ANILIST_TOKEN)
+    fun hasAniListToken(): Boolean = getAniListToken().isNotBlank()
 
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "miro_cloud_api_key_v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val PREF_API_KEY = "enc_cloud_api_key"
+        const val PREF_ANILIST_TOKEN = "enc_anilist_oauth_token"
         const val GCM_IV_LENGTH = 12
     }
 }

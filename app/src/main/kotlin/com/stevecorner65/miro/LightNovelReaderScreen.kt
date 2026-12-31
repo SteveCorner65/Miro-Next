@@ -1,5 +1,7 @@
 package com.stevecorner65.miro
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.stevecorner65.miro.core.model.MediaItem
@@ -44,7 +47,8 @@ private enum class NovelTheme(val bg: Color, val fg: Color, val labelAr: String,
 
 /**
  * Dedicated Light Novel prose reader supporting Arabic RTL, English LTR,
- * adjustable font size, line height, reading themes, chapter navigation, and progress save.
+ * real local `.txt`/`.md` import via Android SAF, adjustable font size, line height,
+ * Dark/Sepia/Light reading themes, chapter navigation, and progress save.
  */
 @Composable
 fun LightNovelReaderScreen(
@@ -53,28 +57,46 @@ fun LightNovelReaderScreen(
     onBack: () -> Unit,
     onSaveProgress: (chapterNumber: Int, scrollOffset: Int) -> Unit,
 ) {
+    val context = LocalContext.current
     var fontSizeSp by remember { mutableFloatStateOf(18f) }
     var lineHeightMultiplier by remember { mutableFloatStateOf(1.65f) }
     var activeTheme by remember { mutableStateOf(NovelTheme.DARK) }
     var chapterIndex by remember { mutableIntStateOf(item.completedUnits.coerceIn(1, maxOf(1, item.totalUnits))) }
+    var importedText by remember { mutableStateOf<String?>(null) }
+    var importedFileLabel by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
 
-    val paragraphs = remember(item.id, chapterIndex, strings.isArabic) {
-        if (strings.isArabic) {
+    val importNovelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val content = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    stream.bufferedReader(Charsets.UTF_8).readText()
+                }
+            }.getOrNull()
+            if (!content.isNullOrBlank()) {
+                importedText = content
+                importedFileLabel = uri.lastPathSegment ?: "novel.txt"
+            }
+        }
+    }
+
+    val paragraphs = remember(item.id, chapterIndex, strings.isArabic, importedText) {
+        val loaded = importedText
+        if (!loaded.isNullOrBlank()) {
+            loaded.split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() }
+        } else if (strings.isArabic) {
             listOf(
                 "الفصل $chapterIndex — ${item.titleAr}",
-                item.synopsisAr.ifBlank { "محتوى الرواية الخفيفة جاهز للتحميل من المصادر المتوافقة أو الملفات المحلية." },
-                "ساد الصمت أروقة المكتبة القديمة بينما انعكس ضوء القمر على الأرفف العالية. كانت كل صفحة تحمل أثر زمنٍ بعيد، وكأن الكلمات تنتظر من يقرأها بالترتيب الصحيح لتبوح بسرّها الأخير.",
-                "فتح أمين المكتبة الدفتر الجلدي بحذر، ولاحظ سطراً مكتوباً بحبرٍ فضي باهت يتغير مع زاوية النظر. عندها أدرك أن هذه الرحلة لن تكون مجرد قراءة عابرة، بل بداية فصل جديد لا عودة فيه.",
-                "ملاحظة: يدعم قارئ الروايات في MIRO تعديل حجم الخط وتباعد الأسطر وثيم القراءة (داكن / بني دافئ / فاتح) مع حفظ التقدّم تلقائياً عند العودة.",
+                item.synopsisAr.ifBlank { "استورد أي ملف رواية (.txt / .md) من هاتفك للقراءة الفورية مع كامل دعم العربية RTL." },
+                "اضغط زر «استيراد ملف رواية» بالأسفل لفتح فصل حقيقي من ذاكرة جهازك مع حفظ التقدّم تلقائياً.",
             )
         } else {
             listOf(
                 "Chapter $chapterIndex — ${item.titleEn}",
-                item.synopsisEn.ifBlank { "Light novel content ready to load from compatible sources or local files." },
-                "Silence filled the corridors of the old archive as moonlight swept across the towering shelves. Every page carried echoes of a distant era, waiting to be read in the exact order needed to unlock its final secret.",
-                "Carefully opening the leather-bound volume, the librarian noticed a faint silver line shifting beneath the lamp. In that moment he realized this journey would never be a mere reading—it was the beginning of an irreversible chapter.",
-                "Note: MIRO's Light Novel reader supports font sizing, line spacing, Dark/Sepia/Light themes, RTL/LTR layout, and automatic progress persistence.",
+                item.synopsisEn.ifBlank { "Import any local novel file (.txt / .md) from your phone for instant RTL/LTR reading." },
+                "Tap \"Import Novel File\" below to open a real chapter from device storage with automatic progress save.",
             )
         }
     }
@@ -97,7 +119,7 @@ fun LightNovelReaderScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium, color = activeTheme.fg)
                     Text(
-                        text = if (strings.isArabic) "قارئ الروايات · الفصل $chapterIndex" else "Light Novel · Chapter $chapterIndex",
+                        text = importedFileLabel ?: if (strings.isArabic) "قارئ الروايات · الفصل $chapterIndex" else "Light Novel · Chapter $chapterIndex",
                         style = MaterialTheme.typography.labelMedium,
                         color = activeTheme.fg.copy(alpha = 0.7f),
                     )
@@ -126,7 +148,11 @@ fun LightNovelReaderScreen(
 
         Surface(color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     NovelTheme.entries.forEach { t ->
                         FilterChip(
                             selected = activeTheme == t,
@@ -134,6 +160,12 @@ fun LightNovelReaderScreen(
                             label = { Text(if (strings.isArabic) t.labelAr else t.labelEn) },
                         )
                     }
+                }
+                OutlinedButton(
+                    onClick = { importNovelLauncher.launch(arrayOf("text/plain", "text/markdown", "*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (strings.isArabic) "استيراد ملف رواية (.txt / .md)" else "Import Novel File (.txt / .md)")
                 }
                 Text(
                     text = if (strings.isArabic) "حجم الخط: ${fontSizeSp.toInt()} · تباعد الأسطر: ${String.format("%.2f", lineHeightMultiplier)}" else "Font: ${fontSizeSp.toInt()} · Line height: ${String.format("%.2f", lineHeightMultiplier)}",

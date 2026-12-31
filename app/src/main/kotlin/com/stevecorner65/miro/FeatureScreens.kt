@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.stevecorner65.miro.core.database.DownloadRecordEntity
 import com.stevecorner65.miro.core.designsystem.MiroProgressBar
 import com.stevecorner65.miro.core.designsystem.SectionHeader
 import com.stevecorner65.miro.core.model.AppLanguage
@@ -55,9 +57,11 @@ import com.stevecorner65.miro.core.model.UiProfile
 @Composable
 fun LibraryScreen(
     items: List<MediaItem>,
+    downloads: List<DownloadRecordEntity>,
     strings: MiroStrings,
     onOpenMedia: (MediaItem) -> Unit,
     onToggleFavorite: (String) -> Unit,
+    onSyncAniList: (MediaItem) -> Unit,
 ) {
     var favoritesOnly by remember { mutableStateOf(false) }
     val filtered = remember(items, favoritesOnly) {
@@ -74,6 +78,23 @@ fun LibraryScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !favoritesOnly, onClick = { favoritesOnly = false }, label = { Text(strings.allItems) })
                 FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = true }, label = { Text(strings.favoritesOnly) })
+            }
+        }
+        if (downloads.isNotEmpty()) {
+            item {
+                SectionHeader(if (strings.isArabic) "التنزيلات للعمل دون إنترنت" else "Offline Downloads")
+            }
+            items(downloads.take(5), key = { it.chapterId }) { dl ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("${dl.chapterTitle} — ${dl.status}", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "${dl.downloadedPages}/${dl.totalPages} pages · ${dl.sizeBytes / 1024} KB",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
         items(filtered, key = { it.id }) { item ->
@@ -107,10 +128,15 @@ fun LibraryScreen(
                             Column {
                                 Text(strings.titleOf(item), style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    text = "${strings.mediaTypeLabel(item.type)} · ${if (item.isRealSource) "MangaDex" else "Local"} · ${item.completedUnits}/${item.totalUnits}",
+                                    text = "${strings.mediaTypeLabel(item.type)} · ${if (item.isRealSource) "LIVE" else "LOCAL"} · ${item.completedUnits}/${item.totalUnits}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                            }
+                        }
+                        if (item.id.startsWith("anilist_")) {
+                            IconButton(onClick = { onSyncAniList(item) }) {
+                                Icon(Icons.Rounded.Sync, contentDescription = "Sync to AniList")
                             }
                         }
                         IconButton(onClick = { onToggleFavorite(item.id) }) {
@@ -134,6 +160,7 @@ fun SearchScreen(
     isSearchingLive: Boolean,
     strings: MiroStrings,
     onSearchMangaDex: (String) -> Unit,
+    onSearchAniList: (query: String, isAnime: Boolean) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -160,7 +187,7 @@ fun SearchScreen(
         item {
             SectionHeader(
                 title = strings.navSearch,
-                subtitle = if (strings.isArabic) "بحث محلي + بحث مباشر من MangaDex API v5" else "Local catalog + Live MangaDex API v5 search",
+                subtitle = if (strings.isArabic) "بحث مباشر: MangaDex API v5 + AniList GraphQL" else "Live Search: MangaDex API v5 + AniList GraphQL",
             )
         }
         item {
@@ -174,16 +201,28 @@ fun SearchScreen(
             )
         }
         item {
-            Button(
-                onClick = { onSearchMangaDex(query) },
-                enabled = !isSearchingLive,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (isSearchingLive) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                } else {
-                    Text(if (strings.isArabic) "بحث مباشر في MangaDex" else "Search Live on MangaDex")
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onSearchMangaDex(query) },
+                    enabled = !isSearchingLive,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (isSearchingLive) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("MangaDex", maxLines = 1)
+                    }
                 }
+                OutlinedButton(
+                    onClick = { onSearchAniList(query, true) },
+                    enabled = !isSearchingLive,
+                    modifier = Modifier.weight(1f),
+                ) { Text("AniList Anime", maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onSearchAniList(query, false) },
+                    enabled = !isSearchingLive,
+                    modifier = Modifier.weight(1f),
+                ) { Text("AniList Manga", maxLines = 1) }
             }
         }
         item {
@@ -306,10 +345,9 @@ fun ExtensionsScreen(
                         }
                         Switch(checked = repo.enabled, onCheckedChange = { onToggleRepo(repo.id) })
                     }
-                    OutlinedButton(
-                        onClick = { onRefreshRepo(repo) },
-                        enabled = !isRefreshing,
-                    ) { Text(if (strings.isArabic) "تحديث الفهرس" else "Refresh Index") }
+                    OutlinedButton(onClick = { onRefreshRepo(repo) }, enabled = !isRefreshing) {
+                        Text(if (strings.isArabic) "تحديث الفهرس" else "Refresh Index")
+                    }
                 }
             }
         }
@@ -337,6 +375,7 @@ fun SettingsScreen(
     onUpdateCloudEndpoint: (String) -> Unit,
     onUpdateCloudModel: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
+    onSaveAniListToken: (String) -> Unit,
     onExportBackupSaf: () -> Unit,
     onImportBackupSaf: () -> Unit,
     onVerifyBackup: () -> Unit,
@@ -348,6 +387,7 @@ fun SettingsScreen(
         mutableStateOf(state.preferences.translationConfig.cloudModel)
     }
     var apiKeyInput by remember { mutableStateOf("") }
+    var aniListTokenInput by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -357,7 +397,7 @@ fun SettingsScreen(
         item {
             SectionHeader(
                 title = strings.settingsTitle,
-                subtitle = "${BuildConfig.APPLICATION_ID} · v${BuildConfig.VERSION_NAME}",
+                subtitle = "${BuildConfig.APPLICATION_ID} · v${BuildConfig.VERSION_NAME} · Room DB",
             )
         }
         item {
@@ -381,16 +421,28 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings.languageTitle, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = state.preferences.language == AppLanguage.ARABIC,
-                            onClick = { onSwitchLanguage(AppLanguage.ARABIC) },
-                            label = { Text("العربية (RTL)") },
-                        )
-                        FilterChip(
-                            selected = state.preferences.language == AppLanguage.ENGLISH,
-                            onClick = { onSwitchLanguage(AppLanguage.ENGLISH) },
-                            label = { Text("English (LTR)") },
-                        )
+                        FilterChip(selected = state.preferences.language == AppLanguage.ARABIC, onClick = { onSwitchLanguage(AppLanguage.ARABIC) }, label = { Text("العربية (RTL)") })
+                        FilterChip(selected = state.preferences.language == AppLanguage.ENGLISH, onClick = { onSwitchLanguage(AppLanguage.ENGLISH) }, label = { Text("English (LTR)") })
+                    }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("AniList OAuth2 Sync (Keystore)", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = aniListTokenInput,
+                        onValueChange = { aniListTokenInput = it },
+                        label = {
+                            Text(if (state.hasAniListToken) "AniList Token (saved encrypted)" else "Paste AniList OAuth Bearer Token")
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(onClick = { onSaveAniListToken(aniListTokenInput); aniListTokenInput = "" }) {
+                        Text(if (strings.isArabic) "حفظ رمز AniList بأمان" else "Save AniList Token Securely")
                     }
                 }
             }
@@ -400,40 +452,15 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings.translationTitle, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = state.preferences.translationConfig.mode == TranslationMode.LOCAL_ON_DEVICE,
-                            onClick = { onSetTranslationMode(TranslationMode.LOCAL_ON_DEVICE) },
-                            label = { Text(if (strings.isArabic) "محلي (NCNN)" else "Local (NCNN)") },
-                        )
-                        FilterChip(
-                            selected = state.preferences.translationConfig.mode == TranslationMode.CLOUD_LLM,
-                            onClick = { onSetTranslationMode(TranslationMode.CLOUD_LLM) },
-                            label = { Text(if (strings.isArabic) "سحابي (LLM)" else "Cloud (LLM)") },
-                        )
+                        FilterChip(selected = state.preferences.translationConfig.mode == TranslationMode.LOCAL_ON_DEVICE, onClick = { onSetTranslationMode(TranslationMode.LOCAL_ON_DEVICE) }, label = { Text(if (strings.isArabic) "محلي (NCNN)" else "Local (NCNN)") })
+                        FilterChip(selected = state.preferences.translationConfig.mode == TranslationMode.CLOUD_LLM, onClick = { onSetTranslationMode(TranslationMode.CLOUD_LLM) }, label = { Text(if (strings.isArabic) "سحابي (LLM)" else "Cloud (LLM)") })
                     }
-                    OutlinedTextField(
-                        value = endpointInput,
-                        onValueChange = { endpointInput = it; onUpdateCloudEndpoint(it) },
-                        label = { Text("HTTPS Endpoint (/v1/chat/completions)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = modelInput,
-                        onValueChange = { modelInput = it; onUpdateCloudModel(it) },
-                        label = { Text("Model (e.g. gpt-4o-mini)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    OutlinedTextField(value = endpointInput, onValueChange = { endpointInput = it; onUpdateCloudEndpoint(it) }, label = { Text("HTTPS Endpoint (/v1/chat/completions)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = modelInput, onValueChange = { modelInput = it; onUpdateCloudModel(it) }, label = { Text("Model (e.g. gpt-4o-mini)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(
                         value = apiKeyInput,
                         onValueChange = { apiKeyInput = it },
-                        label = {
-                            Text(
-                                if (state.hasCloudApiKey) "API Key (saved in Android Keystore)"
-                                else "API Key (encrypted via Android Keystore)",
-                            )
-                        },
+                        label = { Text(if (state.hasCloudApiKey) "API Key (saved in Android Keystore)" else "API Key (encrypted via Android Keystore)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -449,16 +476,10 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings.backupTitle, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onExportBackupSaf, modifier = Modifier.weight(1f)) {
-                            Text(strings.exportBackup)
-                        }
-                        OutlinedButton(onClick = onImportBackupSaf, modifier = Modifier.weight(1f)) {
-                            Text(if (strings.isArabic) "استعادة ملف" else "Restore File")
-                        }
+                        Button(onClick = onExportBackupSaf, modifier = Modifier.weight(1f)) { Text(strings.exportBackup) }
+                        OutlinedButton(onClick = onImportBackupSaf, modifier = Modifier.weight(1f)) { Text(if (strings.isArabic) "استعادة ملف" else "Restore File") }
                     }
-                    OutlinedButton(onClick = onVerifyBackup, modifier = Modifier.fillMaxWidth()) {
-                        Text(strings.verifyBackup)
-                    }
+                    OutlinedButton(onClick = onVerifyBackup, modifier = Modifier.fillMaxWidth()) { Text(strings.verifyBackup) }
                 }
             }
         }

@@ -59,7 +59,6 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
     var openMediaId by remember { mutableStateOf<String?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Real Android Storage Access Framework (SAF) Backup Export & Restore
     val exportBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
@@ -107,36 +106,11 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
             bottomBar = {
                 if (openItem == null) {
                     NavigationBar {
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.HOME,
-                            onClick = { activeTab = MainTab.HOME },
-                            icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                            label = { Text(strings.navHome, maxLines = 1) },
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.LIBRARY,
-                            onClick = { activeTab = MainTab.LIBRARY },
-                            icon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null) },
-                            label = { Text(strings.navLibrary, maxLines = 1) },
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.SEARCH,
-                            onClick = { activeTab = MainTab.SEARCH },
-                            icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            label = { Text(strings.navSearch, maxLines = 1) },
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.EXTENSIONS,
-                            onClick = { activeTab = MainTab.EXTENSIONS },
-                            icon = { Icon(Icons.Rounded.Extension, contentDescription = null) },
-                            label = { Text(strings.navExtensions, maxLines = 1) },
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.SETTINGS,
-                            onClick = { activeTab = MainTab.SETTINGS },
-                            icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                            label = { Text(strings.navSettings, maxLines = 1) },
-                        )
+                        NavigationBarItem(selected = activeTab == MainTab.HOME, onClick = { activeTab = MainTab.HOME }, icon = { Icon(Icons.Rounded.Home, contentDescription = null) }, label = { Text(strings.navHome, maxLines = 1) })
+                        NavigationBarItem(selected = activeTab == MainTab.LIBRARY, onClick = { activeTab = MainTab.LIBRARY }, icon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null) }, label = { Text(strings.navLibrary, maxLines = 1) })
+                        NavigationBarItem(selected = activeTab == MainTab.SEARCH, onClick = { activeTab = MainTab.SEARCH }, icon = { Icon(Icons.Rounded.Search, contentDescription = null) }, label = { Text(strings.navSearch, maxLines = 1) })
+                        NavigationBarItem(selected = activeTab == MainTab.EXTENSIONS, onClick = { activeTab = MainTab.EXTENSIONS }, icon = { Icon(Icons.Rounded.Extension, contentDescription = null) }, label = { Text(strings.navExtensions, maxLines = 1) })
+                        NavigationBarItem(selected = activeTab == MainTab.SETTINGS, onClick = { activeTab = MainTab.SETTINGS }, icon = { Icon(Icons.Rounded.Settings, contentDescription = null) }, label = { Text(strings.navSettings, maxLines = 1) })
                     }
                 }
             },
@@ -164,6 +138,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             item = openItem,
                             chapters = state.activeChapters,
                             pageUrls = state.activePageUrls,
+                            isOfflineLoaded = state.isOfflineChapterLoaded,
                             isLoading = state.isLoadingReader,
                             lastTranslatedText = state.lastTranslatedText,
                             isTranslating = state.isTranslating,
@@ -171,7 +146,10 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             strings = strings,
                             onBack = { openMediaId = null },
                             onLoadChapters = { viewModel.loadMangaChapters(openItem) },
-                            onSelectChapter = viewModel::loadChapterPages,
+                            onSelectChapter = { chId -> viewModel.loadChapterPages(openItem.id, chId) },
+                            onDownloadChapter = { chId, title ->
+                                viewModel.downloadChapterOffline(openItem.id, chId, title)
+                            },
                             onSetReaderMode = viewModel::setReaderMode,
                             onSetDirection = viewModel::setReadingDirection,
                             onSetSpacing = viewModel::setReaderSpacing,
@@ -200,15 +178,18 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                         )
                         MainTab.LIBRARY -> LibraryScreen(
                             items = state.items,
+                            downloads = state.downloads,
                             strings = strings,
                             onOpenMedia = { openMediaId = it.id },
                             onToggleFavorite = viewModel::toggleFavorite,
+                            onSyncAniList = viewModel::syncItemToAniList,
                         )
                         MainTab.SEARCH -> SearchScreen(
                             items = state.items,
                             isSearchingLive = state.isSearchingLive,
                             strings = strings,
                             onSearchMangaDex = viewModel::searchMangaDex,
+                            onSearchAniList = viewModel::searchAniList,
                             onOpenMedia = { openMediaId = it.id },
                         )
                         MainTab.EXTENSIONS -> ExtensionsScreen(
@@ -233,6 +214,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                                 viewModel.updateTranslationConfig { it.copy(cloudModel = model) }
                             },
                             onSaveApiKey = viewModel::saveCloudApiKey,
+                            onSaveAniListToken = viewModel::saveAniListToken,
                             onExportBackupSaf = {
                                 exportBackupLauncher.launch("miro-backup.json")
                             },
