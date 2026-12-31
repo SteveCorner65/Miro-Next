@@ -34,6 +34,27 @@ jobs:
       - name: Build Stable Debug APK
         run: gradle :app:assembleStableDebug --no-daemon
 
+      - name: Verify APK signatures, alignment, and package metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/zipalign"
+          test -x "$BUILD_TOOLS/aapt"
+
+          for APK in \
+            app/build/outputs/apk/preview/debug/app-preview-debug.apk \
+            app/build/outputs/apk/stable/debug/app-stable-debug.apk
+          do
+            echo "===== Checking $APK ====="
+            test -s "$APK"
+            "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK"
+            "$BUILD_TOOLS/zipalign" -c -v 4 "$APK"
+            "$BUILD_TOOLS/aapt" dump badging "$APK" | grep -E "^(package:|sdkVersion:|targetSdkVersion:)"
+          done
+
       - name: Generate APK SHA-256 Checksums
         run: |
           sha256sum app/build/outputs/apk/preview/debug/*.apk app/build/outputs/apk/stable/debug/*.apk > apk-checksums.sha256
