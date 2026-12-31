@@ -230,7 +230,7 @@ class MangaDexSourceClient(
             }
         }
 
-        private fun findAltTitle(altTitles: JsonArray, lang: String): String? {
+        private fun findAltTitle(altTitles: List<kotlinx.serialization.json.JsonElement>, lang: String): String? {
             if (lang.isBlank()) return null
             return altTitles.firstNotNullOfOrNull { item ->
                 (item as? JsonObject)?.get(lang)?.jsonPrimitive?.contentOrNull
