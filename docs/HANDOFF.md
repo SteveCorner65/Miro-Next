@@ -2,22 +2,21 @@
 
 - **Repository:** `https://github.com/SteveCorner65/Miro-Next`
 - **Branch:** `main`
-- **Latest Verified Commit:** `ac13141`
-- **Verified CI Run:** GitHub Actions run `53010071252` (`conclusion: success` — Unit Tests, Preview Debug APK & Stable Debug APK uploaded).
-- **What Is Working & Verified (CI Build + Unit Tests):**
-  - `:core:database` Room DB (`media_items`, `download_records`, `history_entries`, `bookmarks`, `extension_repos`).
-  - Real `MangaDexSourceClient` (search, covers, AR/EN chapters, `@Home` pages).
-  - Real `AniListClient` (public Anime/Manga GraphQL discovery + Keystore-encrypted OAuth2 sync).
-  - Real `ChapterDownloadWorker` (`WorkManager` offline chapter downloads with atomic writes + auto offline loading).
-  - Real `ExoPlayer` (`Media3`) with HLS/MP4 playback, PiP, fullscreen landscape toggle, and live track detection.
-  - Real `LightNovelReaderScreen` with SAF `.txt`/`.md` local import, Arabic RTL, themes, font & line spacing.
-  - Real `CloudTranslationClient` (OpenAI-compatible natural Arabic LLM) + Android Keystore AES-GCM secret storage.
-  - Real `ExtensionRepoClient` (HTTPS `index.min.json` metadata parser).
-  - Bounded Coil RAM/Disk cache (`MiroApplication`).
-  - Real Android SAF JSON backup export/restore with SHA-256 integrity check.
-  - 3 genuinely distinct switchable UI profiles (`Dartotsu`, `Yugen`, `Yorumi`).
-- **Remaining External/Native Items:**
-  1. On-device `yakuyomi-engine` NCNN C++/JNI integration + optional SHA-256 model downloader.
-  2. Sandboxed third-party extension APK/QuickJS runtime + signature verification.
-  3. Real MyAnimeList PKCE OAuth sync (requires MAL client ID).
-  4. Real-device / emulator UI testing & release signing via GitHub Secrets.
+- **Latest Verified Commit:** `181d512` (`181d5123e16fe738dced6d748f1a85683442a432`)
+- **Verified CI Run:** GitHub Actions run `53016536736` (`conclusion: success`, 2m 24s — 26/26 JVM unit tests passing, Preview Debug APK & Stable Debug APK uploaded).
+- **Verified Artifact Names:** `miro-preview-debug-apk`, `miro-stable-debug-apk`
+- **Key Implemented & Verified Systems:**
+  - `:core:database` Room DB **v2** with explicit non-destructive `MIGRATION_1_2` (`media_items`, `download_records`, `history_entries`, `bookmarks`, `extension_repos`, `translation_cache`, `character_glossary`, `reward_events`).
+  - Live public discovery clients: `MangaDexSourceClient`, `AniListClient`, `JikanAnimeClient`, `KitsuClient`.
+  - Auth/Sync: AniList OAuth2 + MyAnimeList OAuth 2.0 PKCE (`MyAnimeListAuthClient`) with Android Keystore AES-GCM encrypted storage (`SecureCredentialStore`).
+  - Translation pipeline: `CloudTranslationClient` (consent-gated, quality check + 1 controlled retry), `ArabicTranslationQuality`, `DialogueContextProcessor` (RTL/LTR reading order, context windows, glossary gender, SFX separation, bubble-bounded Arabic typesetting), `LocalModelManager` (honest Yakuyomi NCNN ABI/SHA-256 status).
+  - Extension security: `ExtensionRepoClient` + `ExtensionSecurityValidator` (HTTPS-only, blocks localhost/traversal and unverified in-process execution).
+  - Offline downloads: `ChapterDownloadWorker` (`WorkManager`, atomic `.part` → `.jpg`, auto offline loading).
+  - Player & readers: `Media3 / ExoPlayer` (HLS/MP4, PiP, landscape fullscreen, live track detection), `UnifiedReaderScreen`, `LightNovelReaderScreen` (SAF `.txt`/`.md` import).
+  - Business/community systems: `ChapterAccessController` (configurable 10 free + 10 per completed rewarded ad, consent & dedup), `ProgressionEngine` (XP, levels, anti-farming, bilingual AR/EN titles & badges), `ProfileProgressionScreen`, `DeveloperDiagnosticsScreen`.
+  - 3 genuinely distinct switchable UI profiles (`Dartotsu`, `Yugen`, `Yorumi`) + Arabic RTL / English LTR + SHA-256 SAF backup/restore.
+- **Honest Remaining External/Native Items (Next Actions):**
+  1. Compile native `yakuyomi-engine` NCNN C++/JNI (`libyakuyomi_ncnn.so`) for `arm64-v8a` / `armeabi-v7a`, confirm upstream model licenses, and pin SHA-256 checksums for optional downloader.
+  2. Implement isolated sandbox runtime (QuickJS or separate signed process) + APK signature verification for third-party extensions.
+  3. Register MAL OAuth Client ID (`miro://oauth/mal`), AdMob App/Unit IDs + Server-Side Verification (SSV), and server-side RBAC backend for Developer Administration.
+  4. Configure release signing via GitHub Secrets and perform real-device / emulator UI testing.
