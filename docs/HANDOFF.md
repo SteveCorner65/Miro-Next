@@ -2,8 +2,9 @@
 
 - **Repository:** `https://github.com/SteveCorner65/Miro-Next`
 - **Branch:** `main`
-- **Latest Feature Commit:** `0a50630`
-- **Previous Verified CI Run:** `a6e054b` — GitHub Actions run `53003164373` (`conclusion: success`, both Preview & Stable APKs uploaded).
+- **Latest Verified Commit:** `3d336ce`
+- **Verified CI Run:** GitHub Actions run `53006803856` (`conclusion: success` — Unit Tests, Preview APK & Stable APK uploaded).
+- **Previous Verified CI Run:** `a6e054b` — GitHub Actions run `53003164373` (`conclusion: success`).
 - **What Was Just Completed (Milestone 2):**
   - Real `MangaDexSourceClient` (search, covers, AR/EN chapters, `@Home` pages).
   - Real `ExtensionRepoClient` (HTTPS `index.min.json` metadata parser, no unsafe APK exec).
