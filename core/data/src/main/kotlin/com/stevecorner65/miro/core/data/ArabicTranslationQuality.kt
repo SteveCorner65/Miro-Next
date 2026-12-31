@@ -115,7 +115,7 @@ object ArabicTranslationQuality {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .map { line ->
-                line.replaceFirst(Regex("^\\d+[.):\\-]\\s*"), "").trim()
+                line.replaceFirst(Regex("^\\d+\\s*[.):\\-]\\s*"), "").trim()
             }
             .filter { it.isNotEmpty() }
             .toList()
