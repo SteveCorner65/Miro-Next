@@ -72,6 +72,53 @@ class CloudTranslationClient(
         }
     }
 
+    /**
+     * Translates ordered dialogue lines and validates the Arabic result via [ArabicTranslationQuality].
+     * Performs at most 1 controlled retry if quality fails, never looping endlessly.
+     */
+    suspend fun translateDialogueWithQualityCheck(
+        lines: List<String>,
+        contextSummary: String,
+        config: TranslationConfig,
+        apiKey: String,
+    ): Result<Pair<List<String>, com.stevecorner65.miro.core.model.TranslationQualityReport>> {
+        val firstRaw = translateDialogue(lines, contextSummary, config, apiKey).getOrElse {
+            return Result.failure(it)
+        }
+        val firstLines = ArabicTranslationQuality.parseOrderedTranslationLines(firstRaw)
+        val firstReport = ArabicTranslationQuality.evaluate(
+            sourceLines = lines,
+            translatedLines = firstLines,
+            requireArabicTarget = config.targetLanguage.startsWith("ar", ignoreCase = true),
+        )
+        if (firstReport.passed) {
+            return Result.success(firstLines to firstReport)
+        }
+
+        // Single controlled retry with explicit issue feedback
+        val retryContext = buildString {
+            if (contextSummary.isNotBlank()) appendLine(contextSummary)
+            appendLine("Previous attempt had quality issues: ${firstReport.issues.joinToString { it.name }}.")
+            appendLine("Fix them: output EXACTLY ${lines.size} natural Arabic lines, no leftover English dialogue.")
+        }.trim()
+
+        val retryRaw = translateDialogue(lines, retryContext, config, apiKey).getOrElse {
+            // Preserve first attempt if retry fails on network error
+            return Result.success(firstLines to firstReport)
+        }
+        val retryLines = ArabicTranslationQuality.parseOrderedTranslationLines(retryRaw)
+        val retryReport = ArabicTranslationQuality.evaluate(
+            sourceLines = lines,
+            translatedLines = retryLines,
+            requireArabicTarget = config.targetLanguage.startsWith("ar", ignoreCase = true),
+        )
+        return if (retryReport.score >= firstReport.score) {
+            Result.success(retryLines to retryReport)
+        } else {
+            Result.success(firstLines to firstReport)
+        }
+    }
+
     companion object {
         const val ARABIC_SYSTEM_PROMPT =
             "You are a professional manga/manhwa translator producing natural, idiomatic Modern Standard Arabic dialogue. " +

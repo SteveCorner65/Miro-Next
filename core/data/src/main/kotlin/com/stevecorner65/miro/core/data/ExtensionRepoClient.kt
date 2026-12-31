@@ -27,8 +27,9 @@ class ExtensionRepoClient(
         type: ExtensionType,
     ): Result<List<ExtensionInfo>> = withContext(Dispatchers.IO) {
         runCatching {
-            require(repoUrl.startsWith("https://")) {
-                "Only HTTPS extension repository URLs are allowed."
+            val security = ExtensionSecurityValidator.validateRepoUrl(repoUrl)
+            require(security.allowedToFetchMetadata) {
+                security.reasons.joinToString(" ").ifBlank { "Invalid extension repository URL." }
             }
             val request = Request.Builder()
                 .url(repoUrl)

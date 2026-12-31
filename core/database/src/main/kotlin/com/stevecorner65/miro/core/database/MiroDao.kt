@@ -72,4 +72,29 @@ interface MiroDao {
 
     @Query("DELETE FROM extension_repos WHERE id = :repoId")
     suspend fun deleteRepo(repoId: String)
+
+    // --- Translation Cache ---
+    @Query("SELECT * FROM translation_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getCachedTranslation(cacheKey: String): TranslationCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCachedTranslation(entry: TranslationCacheEntity)
+
+    @Query("SELECT COUNT(*) FROM translation_cache")
+    suspend fun countCachedTranslations(): Int
+
+    // --- Character Glossary ---
+    @Query("SELECT * FROM character_glossary WHERE mediaId = :mediaId")
+    suspend fun getGlossaryForMedia(mediaId: String): List<CharacterGlossaryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGlossaryEntry(entry: CharacterGlossaryEntity)
+
+    // --- Reward Ledger ---
+    @Query("SELECT * FROM reward_events ORDER BY createdAtEpochMs DESC LIMIT 50")
+    fun observeRewardEvents(): Flow<List<RewardEventEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRewardEvent(event: RewardEventEntity): Long
 }
+

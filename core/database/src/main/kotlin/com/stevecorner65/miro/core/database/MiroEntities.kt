@@ -150,3 +150,38 @@ data class ExtensionRepoEntity(
         )
     }
 }
+
+@Entity(tableName = "translation_cache")
+data class TranslationCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val mediaId: String,
+    val chapterId: String,
+    val pageIndex: Int,
+    val sourceLang: String,
+    val targetLang: String,
+    val translatedLinesJson: String,
+    val qualityScore: Float,
+    val engineMode: String,
+    val createdAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "character_glossary",
+    primaryKeys = ["mediaId", "originalName"],
+)
+data class CharacterGlossaryEntity(
+    val mediaId: String,
+    val originalName: String,
+    val arabicName: String,
+    val gender: String,
+    val roleNote: String,
+)
+
+@Entity(tableName = "reward_events")
+data class RewardEventEntity(
+    @PrimaryKey val rewardEventId: String,
+    val entitlementSource: String,
+    val deltaUnlocks: Int,
+    val createdAtEpochMs: Long,
+)
+

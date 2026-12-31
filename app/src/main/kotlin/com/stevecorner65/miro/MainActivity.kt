@@ -57,6 +57,8 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
 
     var activeTab by remember { mutableStateOf(MainTab.HOME) }
     var openMediaId by remember { mutableStateOf<String?>(null) }
+    var showProfileScreen by remember { mutableStateOf(false) }
+    var showDiagnosticsScreen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
@@ -104,7 +106,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                if (openItem == null) {
+                if (openItem == null && !showProfileScreen && !showDiagnosticsScreen) {
                     NavigationBar {
                         NavigationBarItem(selected = activeTab == MainTab.HOME, onClick = { activeTab = MainTab.HOME }, icon = { Icon(Icons.Rounded.Home, contentDescription = null) }, label = { Text(strings.navHome, maxLines = 1) })
                         NavigationBarItem(selected = activeTab == MainTab.LIBRARY, onClick = { activeTab = MainTab.LIBRARY }, icon = { Icon(Icons.Rounded.CollectionsBookmark, contentDescription = null) }, label = { Text(strings.navLibrary, maxLines = 1) })
@@ -116,7 +118,27 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
             },
         ) { innerPadding ->
             Box(modifier = Modifier.padding(innerPadding)) {
-                if (openItem != null) {
+                if (showProfileScreen) {
+                    ProfileProgressionScreen(
+                        progression = state.progression,
+                        accessBalance = state.accessBalance,
+                        rewardPolicy = state.rewardPolicy,
+                        strings = strings,
+                        onSelectTitle = viewModel::selectProgressionTitle,
+                        onRequestSimulatedRewardInfo = viewModel::checkAdMobStatus,
+                        onBack = { showProfileScreen = false },
+                    )
+                } else if (showDiagnosticsScreen) {
+                    DeveloperDiagnosticsScreen(
+                        modelStatuses = state.localModelStatuses,
+                        sourceHealth = state.sourceHealth,
+                        cachedTranslationsCount = state.cachedTranslationsCount,
+                        lastQualityScore = state.lastQualityScore,
+                        rewardPolicy = state.rewardPolicy,
+                        strings = strings,
+                        onBack = { showDiagnosticsScreen = false },
+                    )
+                } else if (openItem != null) {
                     when (openItem.type) {
                         MediaType.ANIME -> UnifiedPlayerScreen(
                             item = openItem,
@@ -124,6 +146,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             onBack = { openMediaId = null },
                             onSaveProgress = { ep, pos ->
                                 viewModel.updatePlayerProgress(openItem.id, ep, pos)
+                                viewModel.awardProgressionForUnit(openItem.id, ep, openItem.type)
                             },
                         )
                         MediaType.LIGHT_NOVEL -> LightNovelReaderScreen(
@@ -132,6 +155,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             onBack = { openMediaId = null },
                             onSaveProgress = { ch, offset ->
                                 viewModel.updateReaderProgress(openItem.id, ch, offset)
+                                viewModel.awardProgressionForUnit(openItem.id, ch, openItem.type)
                             },
                         )
                         else -> UnifiedReaderScreen(
@@ -155,6 +179,7 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             onSetSpacing = viewModel::setReaderSpacing,
                             onSaveProgress = { ch, page ->
                                 viewModel.updateReaderProgress(openItem.id, ch, page)
+                                viewModel.awardProgressionForUnit(openItem.id, ch, openItem.type)
                             },
                             onQueueTranslation = { chapterId, page ->
                                 viewModel.enqueueTranslation(openItem.id, chapterId, page)
@@ -190,6 +215,9 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             strings = strings,
                             onSearchMangaDex = viewModel::searchMangaDex,
                             onSearchAniList = viewModel::searchAniList,
+                            onSearchJikanAnime = viewModel::searchJikanAnime,
+                            onSearchJikanNovels = viewModel::searchJikanLightNovels,
+                            onSearchKitsu = viewModel::searchKitsu,
                             onOpenMedia = { openMediaId = it.id },
                         )
                         MainTab.EXTENSIONS -> ExtensionsScreen(
@@ -215,6 +243,9 @@ private fun MiroAppRoot(viewModel: MiroViewModel = viewModel()) {
                             },
                             onSaveApiKey = viewModel::saveCloudApiKey,
                             onSaveAniListToken = viewModel::saveAniListToken,
+                            onSaveMalToken = viewModel::saveMalToken,
+                            onOpenProfileProgression = { showProfileScreen = true },
+                            onOpenDiagnostics = { showDiagnosticsScreen = true },
                             onExportBackupSaf = {
                                 exportBackupLauncher.launch("miro-backup.json")
                             },

@@ -4,12 +4,19 @@ import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.os.Build
 import com.stevecorner65.miro.core.data.AniListClient
 import com.stevecorner65.miro.core.data.BackupManager
+import com.stevecorner65.miro.core.data.ChapterAccessController
 import com.stevecorner65.miro.core.data.CloudTranslationClient
 import com.stevecorner65.miro.core.data.CrossSourceMatcher
 import com.stevecorner65.miro.core.data.ExtensionRepoClient
+import com.stevecorner65.miro.core.data.JikanAnimeClient
+import com.stevecorner65.miro.core.data.KitsuClient
+import com.stevecorner65.miro.core.data.LocalModelManager
 import com.stevecorner65.miro.core.data.MangaDexSourceClient
+import com.stevecorner65.miro.core.data.MyAnimeListAuthClient
+import com.stevecorner65.miro.core.data.ProgressionEngine
 import com.stevecorner65.miro.core.data.SampleCatalog
 import com.stevecorner65.miro.core.data.TranslationQueueController
 import com.stevecorner65.miro.core.database.DownloadRecordEntity
@@ -17,6 +24,8 @@ import com.stevecorner65.miro.core.database.ExtensionRepoEntity
 import com.stevecorner65.miro.core.database.HistoryEntryEntity
 import com.stevecorner65.miro.core.database.MediaEntity
 import com.stevecorner65.miro.core.database.MiroDatabase
+import com.stevecorner65.miro.core.database.TranslationCacheEntity
+import com.stevecorner65.miro.core.model.AccessBalance
 import com.stevecorner65.miro.core.model.AppLanguage
 import com.stevecorner65.miro.core.model.AppPreferences
 import com.stevecorner65.miro.core.model.BackupPayload
@@ -24,13 +33,18 @@ import com.stevecorner65.miro.core.model.ChapterUnit
 import com.stevecorner65.miro.core.model.ExtensionInfo
 import com.stevecorner65.miro.core.model.ExtensionRepo
 import com.stevecorner65.miro.core.model.ExtensionType
+import com.stevecorner65.miro.core.model.LocalModelStatus
 import com.stevecorner65.miro.core.model.MediaItem
+import com.stevecorner65.miro.core.model.MediaType
 import com.stevecorner65.miro.core.model.ProgressSnapshot
 import com.stevecorner65.miro.core.model.ReaderMode
 import com.stevecorner65.miro.core.model.ReadingDirection
+import com.stevecorner65.miro.core.model.RewardPolicyConfig
+import com.stevecorner65.miro.core.model.SourceHealthStatus
 import com.stevecorner65.miro.core.model.TranslationConfig
 import com.stevecorner65.miro.core.model.TranslationMode
 import com.stevecorner65.miro.core.model.UiProfile
+import com.stevecorner65.miro.core.model.UserProgressionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +53,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
 
 data class MiroUiState(
     val preferences: AppPreferences = AppPreferences(),
@@ -51,9 +66,17 @@ data class MiroUiState(
     val isOfflineChapterLoaded: Boolean = false,
     val isLoadingReader: Boolean = false,
     val lastTranslatedText: String = "",
+    val lastQualityScore: Float? = null,
+    val cachedTranslationsCount: Int = 0,
     val isTranslating: Boolean = false,
     val hasCloudApiKey: Boolean = false,
     val hasAniListToken: Boolean = false,
+    val hasMalToken: Boolean = false,
+    val localModelStatuses: List<LocalModelStatus> = emptyList(),
+    val sourceHealth: List<SourceHealthStatus> = emptyList(),
+    val rewardPolicy: RewardPolicyConfig = RewardPolicyConfig(),
+    val accessBalance: AccessBalance = AccessBalance(10, 0, 0, 0),
+    val progression: UserProgressionState = UserProgressionState(),
     val repos: List<ExtensionRepo> = SampleCatalog.defaultRepos,
     val extensions: List<ExtensionInfo> = SampleCatalog.sampleExtensions,
     val isRefreshingRepos: Boolean = false,
@@ -70,8 +93,12 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
 
     private val mangaDexClient = MangaDexSourceClient()
     private val aniListClient = AniListClient()
+    private val jikanClient = JikanAnimeClient()
+    private val kitsuClient = KitsuClient()
+    private val malAuthClient = MyAnimeListAuthClient()
     private val extensionRepoClient = ExtensionRepoClient()
     private val cloudTranslationClient = CloudTranslationClient()
+    private val accessController = ChapterAccessController(RewardPolicyConfig())
     val translationQueue = TranslationQueueController(maxQueueSize = 6)
 
     private val _state = MutableStateFlow(
@@ -79,13 +106,18 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
             preferences = loadPreferences(),
             hasCloudApiKey = credentialStore.hasApiKey(),
             hasAniListToken = credentialStore.hasAniListToken(),
+            hasMalToken = credentialStore.hasMalToken(),
+            localModelStatuses = evaluateLocalModels(application),
+            sourceHealth = buildSourceHealthList(),
+            rewardPolicy = accessController.policy,
+            accessBalance = accessController.initialBalance(),
+            progression = loadProgression(),
         ),
     )
     val state: StateFlow<MiroUiState> = _state.asStateFlow()
 
     init {
         viewModelScope.launch {
-            // Seed Room DB once if empty
             val existingMedia = dao.observeAllMedia().first()
             if (existingMedia.isEmpty()) {
                 dao.upsertMediaAll(SampleCatalog.items.map(MediaEntity::fromDomain))
@@ -94,6 +126,8 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
             if (existingRepos.isEmpty()) {
                 dao.upsertRepos(SampleCatalog.defaultRepos.map(ExtensionRepoEntity::fromDomain))
             }
+            val cacheCount = runCatching { dao.countCachedTranslations() }.getOrDefault(0)
+            _state.update { it.copy(cachedTranslationsCount = cacheCount) }
         }
         viewModelScope.launch {
             dao.observeAllMedia().collect { entities ->
@@ -119,6 +153,31 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { it.copy(history = list) }
             }
         }
+    }
+
+    private fun evaluateLocalModels(context: Context): List<LocalModelStatus> {
+        val abis = Build.SUPPORTED_ABIS?.toList().orEmpty()
+        val root = File(context.filesDir, "models/yakuyomi")
+        return LocalModelManager.supportedManifest.map { spec ->
+            LocalModelManager.evaluateStatus(spec, deviceAbis = abis, modelsRootDir = root, nativeLibraryLoaded = false)
+        }
+    }
+
+    private fun buildSourceHealthList(): List<SourceHealthStatus> = listOf(
+        SourceHealthStatus("mangadex_api_v5", "MangaDex API v5", false, true, "Search, covers, AR/EN chapters, @Home pages"),
+        SourceHealthStatus("anilist_graphql", "AniList GraphQL", false, true, "Public Anime/Manga discovery + optional OAuth sync"),
+        SourceHealthStatus("jikan_mal_v4", "Jikan v4 (MAL)", false, true, "Anime, Light Novels & episode metadata (no stream URLs)"),
+        SourceHealthStatus("kitsu_api", "Kitsu JSON:API", false, true, "Public Anime & Manga discovery"),
+        SourceHealthStatus("mal_oauth_pkce", "MyAnimeList OAuth2 PKCE", true, false, "Requires user-registered MAL Client ID"),
+    )
+
+    private fun loadProgression(): UserProgressionState =
+        prefsStore.getString(KEY_PROGRESSION, null)?.let {
+            runCatching { json.decodeFromString<UserProgressionState>(it) }.getOrNull()
+        } ?: UserProgressionState()
+
+    private fun persistProgression(progression: UserProgressionState) {
+        prefsStore.edit().putString(KEY_PROGRESSION, json.encodeToString(progression)).apply()
     }
 
     private fun loadPreferences(): AppPreferences =
@@ -512,11 +571,97 @@ class MiroViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(statusBanner = msg) }
     }
 
+    // --- Real Jikan v4 (MAL) & Kitsu JSON:API Discovery ---
+    fun searchJikanAnime(query: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSearchingLive = true) }
+            jikanClient.searchAnime(query, limit = 15).fold(
+                onSuccess = { remoteItems ->
+                    dao.upsertMediaAll(remoteItems.map(MediaEntity::fromDomain))
+                    _state.update { it.copy(isSearchingLive = false, statusBanner = "Jikan (MAL): ${remoteItems.size} anime loaded") }
+                },
+                onFailure = { err ->
+                    _state.update { it.copy(isSearchingLive = false, statusBanner = "Jikan error: ${err.message}") }
+                },
+            )
+        }
+    }
+
+    fun searchJikanLightNovels(query: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSearchingLive = true) }
+            jikanClient.searchLightNovels(query, limit = 15).fold(
+                onSuccess = { remoteItems ->
+                    dao.upsertMediaAll(remoteItems.map(MediaEntity::fromDomain))
+                    _state.update { it.copy(isSearchingLive = false, statusBanner = "Jikan Novels: ${remoteItems.size} results loaded") }
+                },
+                onFailure = { err ->
+                    _state.update { it.copy(isSearchingLive = false, statusBanner = "Jikan Novel error: ${err.message}") }
+                },
+            )
+        }
+    }
+
+    fun searchKitsu(query: String, isAnime: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(isSearchingLive = true) }
+            val result = if (isAnime) kitsuClient.searchAnime(query) else kitsuClient.searchManga(query)
+            result.fold(
+                onSuccess = { remoteItems ->
+                    dao.upsertMediaAll(remoteItems.map(MediaEntity::fromDomain))
+                    _state.update { it.copy(isSearchingLive = false, statusBanner = "Kitsu: ${remoteItems.size} results loaded") }
+                },
+                onFailure = { err ->
+                    _state.update { it.copy(isSearchingLive = false, statusBanner = "Kitsu error: ${err.message}") }
+                },
+            )
+        }
+    }
+
+    fun saveMalToken(accessToken: String) {
+        credentialStore.saveMalTokens(accessToken)
+        _state.update {
+            it.copy(
+                hasMalToken = credentialStore.hasMalToken(),
+                statusBanner = if (accessToken.isBlank()) "MAL token cleared" else "MAL token encrypted (Android Keystore)",
+            )
+        }
+    }
+
+    fun selectProgressionTitle(titleId: String) {
+        val updated = _state.value.progression.copy(selectedTitleId = titleId)
+        _state.update { it.copy(progression = updated) }
+        persistProgression(updated)
+    }
+
+    fun awardProgressionForUnit(mediaId: String, unitNumber: Int, mediaType: MediaType) {
+        val (updated, gained) = ProgressionEngine.recordUnitCompleted(
+            current = _state.value.progression,
+            unitKey = "${mediaId}_u_$unitNumber",
+            mediaType = mediaType,
+        )
+        if (gained > 0L) {
+            _state.update { it.copy(progression = updated) }
+            persistProgression(updated)
+        }
+    }
+
+    fun checkAdMobStatus() {
+        val configured = _state.value.rewardPolicy.adMobConfigured
+        val msg = if (configured) {
+            "AdMob rewarded ads configured (consent-gated)."
+        } else {
+            "AdMob SDK credentials not yet configured; graceful fallback reading remains enabled."
+        }
+        _state.update { it.copy(statusBanner = msg) }
+    }
+
     fun clearStatusBanner() {
         _state.update { it.copy(statusBanner = null) }
     }
 
     private companion object {
         const val KEY_PREFS = "prefs_json_v2"
+        const val KEY_PROGRESSION = "progression_json_v1"
     }
 }

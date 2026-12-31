@@ -161,6 +161,9 @@ fun SearchScreen(
     strings: MiroStrings,
     onSearchMangaDex: (String) -> Unit,
     onSearchAniList: (query: String, isAnime: Boolean) -> Unit,
+    onSearchJikanAnime: (String) -> Unit,
+    onSearchJikanNovels: (String) -> Unit,
+    onSearchKitsu: (query: String, isAnime: Boolean) -> Unit,
     onOpenMedia: (MediaItem) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -187,7 +190,7 @@ fun SearchScreen(
         item {
             SectionHeader(
                 title = strings.navSearch,
-                subtitle = if (strings.isArabic) "بحث مباشر: MangaDex API v5 + AniList GraphQL" else "Live Search: MangaDex API v5 + AniList GraphQL",
+                subtitle = if (strings.isArabic) "بحث مباشر: MangaDex + AniList + Jikan (MAL) + Kitsu" else "Live Search: MangaDex + AniList + Jikan (MAL) + Kitsu",
             )
         }
         item {
@@ -217,12 +220,31 @@ fun SearchScreen(
                     onClick = { onSearchAniList(query, true) },
                     enabled = !isSearchingLive,
                     modifier = Modifier.weight(1f),
-                ) { Text("AniList Anime", maxLines = 1) }
+                ) { Text("AniList", maxLines = 1) }
                 OutlinedButton(
                     onClick = { onSearchAniList(query, false) },
                     enabled = !isSearchingLive,
                     modifier = Modifier.weight(1f),
-                ) { Text("AniList Manga", maxLines = 1) }
+                ) { Text("AL Manga", maxLines = 1) }
+            }
+        }
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onSearchJikanAnime(query) },
+                    enabled = !isSearchingLive,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Jikan Anime", maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onSearchJikanNovels(query) },
+                    enabled = !isSearchingLive,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Jikan LN", maxLines = 1) }
+                OutlinedButton(
+                    onClick = { onSearchKitsu(query, true) },
+                    enabled = !isSearchingLive,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Kitsu", maxLines = 1) }
             }
         }
         item {
@@ -376,6 +398,9 @@ fun SettingsScreen(
     onUpdateCloudModel: (String) -> Unit,
     onSaveApiKey: (String) -> Unit,
     onSaveAniListToken: (String) -> Unit,
+    onSaveMalToken: (String) -> Unit,
+    onOpenProfileProgression: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onExportBackupSaf: () -> Unit,
     onImportBackupSaf: () -> Unit,
     onVerifyBackup: () -> Unit,
@@ -388,6 +413,7 @@ fun SettingsScreen(
     }
     var apiKeyInput by remember { mutableStateOf("") }
     var aniListTokenInput by remember { mutableStateOf("") }
+    var malTokenInput by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -397,8 +423,26 @@ fun SettingsScreen(
         item {
             SectionHeader(
                 title = strings.settingsTitle,
-                subtitle = "${BuildConfig.APPLICATION_ID} · v${BuildConfig.VERSION_NAME} · Room DB",
+                subtitle = "${BuildConfig.APPLICATION_ID} · v${BuildConfig.VERSION_NAME} · Room DB v2",
             )
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (strings.isArabic) "ملف القارئ والتشخيصات" else "Profile & Diagnostics",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onOpenProfileProgression, modifier = Modifier.weight(1f)) {
+                            Text(if (strings.isArabic) "المستوى والأوسمة" else "Level & Badges", maxLines = 1)
+                        }
+                        OutlinedButton(onClick = onOpenDiagnostics, modifier = Modifier.weight(1f)) {
+                            Text(if (strings.isArabic) "تشخيص المطوّر" else "Diagnostics", maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -430,7 +474,7 @@ fun SettingsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("AniList OAuth2 Sync (Keystore)", style = MaterialTheme.typography.titleMedium)
+                    Text("AniList & MyAnimeList OAuth (Keystore)", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = aniListTokenInput,
                         onValueChange = { aniListTokenInput = it },
@@ -443,6 +487,19 @@ fun SettingsScreen(
                     )
                     Button(onClick = { onSaveAniListToken(aniListTokenInput); aniListTokenInput = "" }) {
                         Text(if (strings.isArabic) "حفظ رمز AniList بأمان" else "Save AniList Token Securely")
+                    }
+                    OutlinedTextField(
+                        value = malTokenInput,
+                        onValueChange = { malTokenInput = it },
+                        label = {
+                            Text(if (state.hasMalToken) "MAL Token (saved encrypted)" else "Paste MAL OAuth2 PKCE Access Token")
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(onClick = { onSaveMalToken(malTokenInput); malTokenInput = "" }) {
+                        Text(if (strings.isArabic) "حفظ رمز MAL بأمان" else "Save MAL Token Securely")
                     }
                 }
             }

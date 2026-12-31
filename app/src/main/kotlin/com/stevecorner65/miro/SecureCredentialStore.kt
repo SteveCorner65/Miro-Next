@@ -71,12 +71,24 @@ class SecureCredentialStore(context: Context) {
     fun getAniListToken(): String = getSecret(PREF_ANILIST_TOKEN)
     fun hasAniListToken(): Boolean = getAniListToken().isNotBlank()
 
+    fun saveMalTokens(accessToken: String, refreshToken: String = "") {
+        saveSecret(PREF_MAL_ACCESS_TOKEN, accessToken)
+        if (refreshToken.isNotBlank()) saveSecret(PREF_MAL_REFRESH_TOKEN, refreshToken)
+    }
+
+    fun getMalAccessToken(): String = getSecret(PREF_MAL_ACCESS_TOKEN)
+    fun getMalRefreshToken(): String = getSecret(PREF_MAL_REFRESH_TOKEN)
+    fun hasMalToken(): Boolean = getMalAccessToken().isNotBlank()
+
     private companion object {
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val KEY_ALIAS = "miro_cloud_api_key_v1"
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val PREF_API_KEY = "enc_cloud_api_key"
         const val PREF_ANILIST_TOKEN = "enc_anilist_oauth_token"
+        const val PREF_MAL_ACCESS_TOKEN = "enc_mal_access_token"
+        const val PREF_MAL_REFRESH_TOKEN = "enc_mal_refresh_token"
         const val GCM_IV_LENGTH = 12
     }
 }
+
